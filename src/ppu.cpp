@@ -187,6 +187,15 @@ void PPU::cycleBackgroundFetch() {
   }
 }
 
+void PPU::cycleMode7Latch() {
+  latch.hoffsetMode7 = io.hoffsetMode7;
+  latch.voffsetMode7 = io.voffsetMode7;
+  latch.m7b = io.m7b;
+  latch.m7d = io.m7d;
+  latch.m7x = io.m7x;
+  latch.m7y = io.m7y;
+}
+
 void PPU::cycleBackgroundBegin() {
   bg1.begin();
   bg2.begin();
@@ -229,6 +238,9 @@ void PPU::cycle() {
 
   if(Cycle >=  0 && Cycle <= 1054 && (Cycle -  0) % 4 == 0)
     cycleBackgroundFetch<(Cycle - 0) / 4 & 7>();
+
+  if(Cycle == 42)
+    cycleMode7Latch();
 
   if(Cycle == 56)
     cycleBackgroundBegin();
@@ -1056,17 +1068,17 @@ int PPU::Background::clip(int n) {
 
 void PPU::Background::runMode7() {
   int a = (int16_t)ppu.io.m7a;
-  int b = (int16_t)ppu.io.m7b;
+  int b = (int16_t)ppu.latch.m7b;
   int c = (int16_t)ppu.io.m7c;
-  int d = (int16_t)ppu.io.m7d;
+  int d = (int16_t)ppu.latch.m7d;
 
   /* Note: These 4 variables were originally cast to nall::Integer<13> before
      assignment to ints.
   */
-  int hcenter = signextend<int16_t,13>(ppu.io.m7x);
-  int vcenter = signextend<int16_t,13>(ppu.io.m7y);
-  int hoffset = signextend<int16_t,13>(ppu.io.hoffsetMode7);
-  int voffset = signextend<int16_t,13>(ppu.io.voffsetMode7);
+  int hcenter = signextend<int16_t,13>(ppu.latch.m7x);
+  int vcenter = signextend<int16_t,13>(ppu.latch.m7y);
+  int hoffset = signextend<int16_t,13>(ppu.latch.hoffsetMode7);
+  int voffset = signextend<int16_t,13>(ppu.latch.voffsetMode7);
 
   unsigned x = mosaic.hoffset;
   unsigned y = ppu.vcounter();

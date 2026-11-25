@@ -101,6 +101,7 @@ struct PPU : Thread, PPUcounter {
   alwaysinline void main();
   void cycleObjectEvaluate();
   template<unsigned Cycle> void cycleBackgroundFetch();
+  void cycleMode7Latch();
   void cycleBackgroundBegin();
   void cycleBackgroundBelow();
   void cycleBackgroundAbove();
@@ -158,6 +159,14 @@ private:
   struct Latch {
     uint16_t vram;
     uint8_t oam;
+    //Mode 7 scroll, center and the B/D matrix terms are only read three dots
+    //before the first pixel of each scanline
+    uint16_t hoffsetMode7;
+    uint16_t voffsetMode7;
+    uint16_t m7b;
+    uint16_t m7d;
+    uint16_t m7x;
+    uint16_t m7y;
     uint8_t cgram;
     uint8_t bgofsPPU1;
     uint8_t bgofsPPU2;
