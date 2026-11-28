@@ -1664,7 +1664,8 @@ void PPU::Object::power() {
 
 void PPU::Window::scanline() {
   x = 0;
-  latch = {};
+  oneActive = oneStopped = false;
+  twoActive = twoStopped = false;
   invalidate();
 }
 
@@ -1672,12 +1673,13 @@ void PPU::Window::run() {
   //the edges are matched against the dot counter, not compared with it, so
   //moving an edge behind the dot counter can neither reopen a window that has
   //closed nor close one that is open
-  if(x == io.oneLeft) latch.one.active = true;
-  if(x == io.twoLeft) latch.two.active = true;
-  bool one = latch.one.active && !latch.one.stop;
-  bool two = latch.two.active && !latch.two.stop;
-  if(x == io.oneRight) latch.one.stop = true;
-  if(x == io.twoRight) latch.two.stop = true;
+  if(x == io.oneLeft) oneActive = true;
+  if(x == io.twoLeft) twoActive = true;
+  bool one = oneActive && !oneStopped;
+  bool two = twoActive && !twoStopped;
+
+  if(x == io.oneRight) oneStopped = true;
+  if(x == io.twoRight) twoStopped = true;
   ++x;
 
   uint8_t key = (uint8_t)one << 1 | (uint8_t)two;
@@ -1798,8 +1800,8 @@ void PPU::Window::power() {
   output.above.colorEnable = 0;
   output.below.colorEnable = 0;
 
-  latch = {};
   x = 0;
+  scanline();
 }
 
 void PPU::Screen::scanline() {
