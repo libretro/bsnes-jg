@@ -5,9 +5,9 @@
 # https://semver.org/
 VERSION_MAJOR=2
 VERSION_MINOR=1
-VERSION_PATCH=2
+VERSION_PATCH=3
 #endif
 
 #ifndef JG_VERSION
-#define JG_VERSION "2.1.2"
+#define JG_VERSION "2.1.3"
 #endif

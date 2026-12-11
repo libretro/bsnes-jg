@@ -81,6 +81,7 @@ CSRCS := deps/gb/apu.c \
 	deps/gb/timing.c \
 	deps/gb/workboy.c \
 	deps/libco/libco.c \
+	deps/snes_ntsc/snes_ntsc.c \
 	deps/snes_spc/spc_dsp.c
 
 CXXSRCS := deps/byuuML/byuuML.cpp \
@@ -194,6 +195,11 @@ $(OBJDIR)/deps/gb/%.o: $(DEPDIR)/gb/%.c $(PREREQ)
 	$(call COMPILE_INFO,$(BUILD_GB))
 	@$(BUILD_GB)
 
+# snes_ntsc rules
+$(OBJDIR)/deps/snes_ntsc/%.o: $(DEPDIR)/snes_ntsc/%.c $(PREREQ)
+	$(call COMPILE_INFO,$(BUILD_C99))
+	@$(BUILD_C99)
+
 # snes_spc rules
 $(OBJDIR)/deps/snes_spc/%.o: $(DEPDIR)/snes_spc/%.c $(PREREQ)
 	$(call COMPILE_INFO,$(BUILD_C99))
@@ -223,6 +229,7 @@ install-docs::
 	cp $(DEPDIR)/byuuML/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-byuuML
 	cp $(DEPDIR)/gb/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-gb
 	cp $(DEPDIR)/libco/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-libco
+	cp $(DEPDIR)/snes_ntsc/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-ntsc
 	cp $(DEPDIR)/snes_spc/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-spc
 
 include $(SOURCEDIR)/mk/rules.mk

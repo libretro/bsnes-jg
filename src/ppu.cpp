@@ -2350,6 +2350,22 @@ void PPU::genPalette(double luminance, double saturation, double gamma) {
   }
 }
 
+//native BGR555 scaled by display brightness, for filters needing raw colours
+//the full brightness colours of the previous palette are saved if requested
+void PPU::genPaletteRaw(uint32_t *palette) {
+  if(palette) std::memcpy(palette, lightTable[15], sizeof(lightTable[15]));
+
+  for(unsigned l = 0; l < 16; ++l) {
+    double luma = (double)l / 15.0;
+    for(unsigned c = 0; c < 32768; ++c) {
+      unsigned r = (luma * (c >>  0 & 31) + 0.5);
+      unsigned g = (luma * (c >>  5 & 31) + 0.5);
+      unsigned b = (luma * (c >> 10 & 31) + 0.5);
+      lightTable[l][c] = b << 10 | g << 5 | r << 0;
+    }
+  }
+}
+
 PPU::PPU() :
 bg1(Background::ID::BG1),
 bg2(Background::ID::BG2),
