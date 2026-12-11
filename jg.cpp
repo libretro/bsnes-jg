@@ -30,6 +30,7 @@
 #endif
 
 #include "bsnes.hpp"
+#include "deps/snes_ntsc/snes_ntsc.h"
 
 #include "gamedb.hpp"
 #include "version.h"
@@ -67,7 +68,7 @@ static jg_coreinfo_t coreinfo = {
 
 static jg_videoinfo_t vidinfo = {
     JG_PIXFMT_XRGB8888,         // pixfmt
-    VIDEO_WIDTH << 1,           // wmax
+    SNES_NTSC_OUT_WIDTH,        // wmax
     (VIDEO_HEIGHT + 8) << 1,    // hmax
     VIDEO_WIDTH,                // w
     VIDEO_HEIGHT - 16,          // h
@@ -157,6 +158,11 @@ static jg_setting_t settings_bsnes[] = {
       "Adjust gamma level",
       2, 0, 10, 0
     },
+    { "ntsc_filter", "NTSC Filter",
+      "0 = Off, 1 = Composite, 2 = S-Video, 3 = RGB, 4 = Monochrome",
+      "Simulate an NTSC video signal",
+      0, 0, 4, 0
+    },
     { "coproc_delaysync", "Delay LLE Coprocessor Sync",
       "0 = Off, 1 = On",
       "Delay syncing Low Level Emulated coprocessors for a performance "
@@ -208,6 +214,7 @@ enum {
     LUMINANCE,
     SATURATION,
     GAMMA,
+    NTSC_FILTER,
     COPROC_DELAYSYNC,
     COPROC_PREFERHLE,
     RSQUAL,
@@ -271,6 +278,11 @@ static std::vector<uint8_t> state;
 static std::ifstream msu_file_audio;
 static std::ifstream msu_file_data;
 
+// NTSC filter, and the buffer the PPU renders into while it is enabled
+static snes_ntsc_t ntsc;
+static uint32_t ntsc_buf[SNES_NTSC_IN_WIDTH * ((VIDEO_HEIGHT + 8) << 1)];
+static bool ntsc_on = false;
+
 static int hmult = 2;
 static int vmult = 1;
 static int ss_offset_x = 0;
@@ -288,11 +300,26 @@ static void logCallback(void*, int level, std::string& text) {
     jg_cb_log(level, text.c_str());
 }
 
+// Visible part of the NTSC filter's output: SNES pixel n covers output pixels
+// (n * 7 + 8) / 3 to (n * 7 + 15) / 3, with filter blur either side
+static void ntscCrop(unsigned& x, unsigned& w) {
+    unsigned l = settings_bsnes[OVERSCAN_L].val;
+    unsigned r = settings_bsnes[OVERSCAN_R].val;
+    x = l ? (l * 7 + 8) / 3 : 0;
+    w = SNES_NTSC_OUT_WIDTH - x - (r ? (r * 7 + 6) / 3 : 0);
+}
+
 // Set the aspect ratio
 static void aspectRatio(void) {
-    // First, figure out what the ideal height/width are
-    unsigned aspect_w = VIDEO_WIDTH - (settings_bsnes[OVERSCAN_L].val +
+    // First, figure out the displayed width in SNES pixels, and the height
+    double aspect_w = VIDEO_WIDTH - (settings_bsnes[OVERSCAN_L].val +
         settings_bsnes[OVERSCAN_R].val);
+    if (ntsc_on) { // 7 output pixels per 3 SNES pixels
+        unsigned x, w;
+        ntscCrop(x, w);
+        aspect_w = w * 3.0 / 7.0;
+    }
+
     vidinfo.w = VIDEO_WIDTH - (settings_bsnes[OVERSCAN_L].val +
         settings_bsnes[OVERSCAN_R].val);
     vidinfo.h = VIDEO_HEIGHT - (settings_bsnes[OVERSCAN_T].val +
@@ -322,7 +349,7 @@ static void aspectRatio(void) {
         }
     }
 
-    vidinfo.aspect = (aspect_w * aspect_ratio) / (double)vidinfo.h;
+    vidinfo.aspect = (aspect_w * aspect_ratio) / vidinfo.h;
 }
 
 static bool fileOpenV(void*, std::string name, std::vector<uint8_t>& v) {
@@ -521,12 +548,49 @@ static void fileWrite(void*, std::string name, const uint8_t *data,
     }
 }
 
+// Set the colour palette, and generate the NTSC filter if it is enabled
+static void colourSetup(void) {
+    static const snes_ntsc_setup_t *presets[] = {
+        &snes_ntsc_composite, &snes_ntsc_svideo, &snes_ntsc_rgb,
+        &snes_ntsc_monochrome
+    };
+
+    Bsnes::setVideoColourParams(settings_bsnes[LUMINANCE].val * 10,
+        settings_bsnes[SATURATION].val * 10,
+        settings_bsnes[GAMMA].val * 10 + 100);
+
+    ntsc_on = settings_bsnes[NTSC_FILTER].val;
+
+    if (ntsc_on) {
+        // The colour settings reach the filter through the palette
+        std::vector<uint32_t> palette(32768);
+        Bsnes::setVideoColourRaw(palette.data());
+        snes_ntsc_setup_t setup = *presets[settings_bsnes[NTSC_FILTER].val - 1];
+        setup.palette = palette.data();
+        snes_ntsc_init(&ntsc, &setup);
+    }
+}
+
 static void videoFrame(const void*, unsigned w, unsigned h, unsigned pitch) {
     hmult = w / VIDEO_WIDTH;
     vmult = h / VIDEO_HEIGHT;
 
-    vidinfo.x = settings_bsnes[OVERSCAN_L].val * hmult;
-    w -= vidinfo.x + (settings_bsnes[OVERSCAN_R].val * hmult);
+    if (ntsc_on) {
+        // Filter each field separately so burst phase follows the scanlines
+        uint32_t *out = (uint32_t*)vidinfo.buf;
+        for (int f = 0; f < vmult; ++f) {
+            snes_ntsc_blit(&ntsc, &ntsc_buf[f * pitch], pitch * vmult, 0,
+                VIDEO_HEIGHT, out + f * SNES_NTSC_OUT_WIDTH,
+                SNES_NTSC_OUT_WIDTH * vmult);
+        }
+
+        ntscCrop(vidinfo.x, w);
+        pitch = SNES_NTSC_OUT_WIDTH;
+    }
+    else {
+        vidinfo.x = settings_bsnes[OVERSCAN_L].val * hmult;
+        w -= vidinfo.x + (settings_bsnes[OVERSCAN_R].val * hmult);
+    }
 
     vidinfo.y = settings_bsnes[OVERSCAN_T].val * vmult;
     h -= vidinfo.y + (settings_bsnes[OVERSCAN_B].val * vmult);
@@ -596,7 +660,8 @@ static int pollMouse(const void*, unsigned port, unsigned phase) {
 static int pollLightgun(const void*, unsigned port, unsigned phase) {
     switch (phase) {
         case 0: { // X
-            return (input_device[port]->coord[0] / hmult) + ss_offset_x;
+            int x = input_device[port]->coord[0];
+            return (ntsc_on ? (x * 3 - 8) / 7 : x / hmult) + ss_offset_x;
         }
         case 1: { // Y
             return (input_device[port]->coord[1] / vmult) + ss_offset_y;
@@ -811,9 +876,7 @@ int jg_init(void) {
     Bsnes::setCoprocDelayedSync(settings_bsnes[COPROC_DELAYSYNC].val);
     Bsnes::setCoprocPreferHLE(settings_bsnes[COPROC_PREFERHLE].val);
     Bsnes::setHotfixes(settings_bsnes[HOTFIXES].val);
-    Bsnes::setVideoColourParams(settings_bsnes[LUMINANCE].val * 10,
-        settings_bsnes[SATURATION].val * 10,
-        settings_bsnes[GAMMA].val * 10 + 100);
+    colourSetup();
     Bsnes::setSpcInterpolation(settings_bsnes[SPC_INTERP].val);
 
     /* DIP Switches only apply to competition boards for now, but if NSS is
@@ -1003,11 +1066,10 @@ void jg_cheat_set(const char *code) {
 }
 
 void jg_rehash(void) {
+    colourSetup();
     aspectRatio();
     inputSetup();
-    Bsnes::setVideoColourParams(settings_bsnes[LUMINANCE].val * 10,
-        settings_bsnes[SATURATION].val * 10,
-        settings_bsnes[GAMMA].val * 10 + 100);
+    jg_setup_video();
     Bsnes::setSpcInterpolation(settings_bsnes[SPC_INTERP].val);
 }
 
@@ -1068,7 +1130,8 @@ jg_biosinfo_t* jg_get_bioslist(size_t *num) {
 }
 
 void jg_setup_video(void) {
-    Bsnes::setVideoSpec({(uint32_t*)vidinfo.buf, nullptr, &videoFrame});
+    Bsnes::setVideoSpec({ntsc_on ? ntsc_buf : (uint32_t*)vidinfo.buf,
+        nullptr, &videoFrame});
 }
 
 void jg_setup_audio(void) {

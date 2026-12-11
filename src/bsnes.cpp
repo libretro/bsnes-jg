@@ -198,6 +198,10 @@ void Bsnes::setVideoColourParams(unsigned luminance, unsigned saturation, unsign
   );
 }
 
+void Bsnes::setVideoColourRaw(uint32_t *palette) {
+  SuperFamicom::ppu.genPaletteRaw(palette);
+}
+
 void Bsnes::setSpcInterpolation(unsigned algo) {
   SuperFamicom::dsp.setInterpolation(algo);
 }

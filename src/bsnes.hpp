@@ -274,6 +274,14 @@ namespace Bsnes {
     unsigned gamma);
 
   /**
+   * Output native BGR555 colour scaled by display brightness instead of RGB,
+   * for external video filters. Undone by setVideoColourParams.
+   * @param palette If not null, receives the 32768 full brightness colours
+   *   set by setVideoColourParams, indexed by BGR555
+   */
+  void setVideoColourRaw(uint32_t *palette = nullptr);
+
+  /**
    * Set the SPC700 (audio processing unit) sample interpolation algorithm
    * @param algo Algorithm: 0-1 for Gaussian, Sinc
    */

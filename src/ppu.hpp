@@ -116,6 +116,7 @@ struct PPU : Thread, PPUcounter {
 
   void setBuffer(uint32_t*);
   void genPalette(double = 1.0, double = 1.0, double = 1.2);
+  void genPaletteRaw(uint32_t*);
 
   struct VRAM {
     uint16_t& operator[](unsigned);
