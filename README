@@ -114,6 +114,9 @@ gamma = 2
 0 = 100%, 1 = 110%, 2 = 120%, 3 = 130%, 4 = 140%, 5 = 150%, 6 = 160%, 7 = 170%,
 8 = 180%, 9 = 190%, 10 = 200%
 
+ntsc_filter = 0
+0 = Off, 1 = Composite, 2 = S-Video, 3 = RGB, 4 = Monochrome
+
 coproc_delaysync = 0
 0 = Off, 1 = On
 
