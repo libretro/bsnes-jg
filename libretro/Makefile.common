@@ -29,6 +29,7 @@ SOURCES_C := \
 	$(CORE_DIR)/deps/libsamplerate/src_linear.c \
 	$(CORE_DIR)/deps/libsamplerate/src_sinc.c \
 	$(CORE_DIR)/deps/libsamplerate/src_zoh.c \
+	$(CORE_DIR)/deps/snes_ntsc/snes_ntsc.c \
 	$(CORE_DIR)/deps/snes_spc/spc_dsp.c
 
 SOURCES_CXX := \

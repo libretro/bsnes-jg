@@ -275,6 +275,20 @@ struct retro_core_option_definition option_defs_us[] = {
       "120"
    },
    {
+      "bsnes_jg_ntsc_filter",
+      "NTSC Filter",
+      "Simulate an NTSC video signal.",
+      {
+         { "off", "Off (Default)" },
+         { "composite", "Composite" },
+         { "svideo", "S-Video" },
+         { "rgb", "RGB" },
+         { "monochrome", "Monochrome" },
+         { NULL, NULL },
+      },
+      "off"
+   },
+   {
       "bsnes_jg_competition_timer",
       "Competition Timer",
       "Set the gameplay time for competition boards such as Campus Challenge '92 "

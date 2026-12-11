@@ -22,6 +22,7 @@
 #include <samplerate.h>
 
 #include "bsnes.hpp"
+#include "snes_ntsc/snes_ntsc.h"
 
 #include "libretro.h"
 #include "libretro_core_options.h"
@@ -67,6 +68,10 @@ static uint32_t vbuf[(VIDEO_WIDTH * (VIDEO_HEIGHT + 8)) << 3];
 static float abuf[(SAMPLERATE / 50) << 1];
 static int16_t abuf_out[(SAMPLERATE / 50) << 1];
 
+// NTSC filter, and the buffer it outputs to while it is enabled
+static snes_ntsc_t ntsc;
+static uint32_t nbuf[SNES_NTSC_OUT_WIDTH * (VIDEO_HEIGHT << 1)];
+
 // Core Options
 static int run_ahead_frames = 0;
 static int rsqual = 0;
@@ -78,6 +83,7 @@ static int overscan_r = 0;
 static int c_luminance = 100;
 static int c_saturation = 100;
 static int c_gamma = 120;
+static int ntsc_filter = 0;
 static int low_latency_audio = 0;
 
 // Variables used at runtime
@@ -188,6 +194,32 @@ static void logCallback(void*, int level, std::string& text) {
     log_cb(retro_log_level(level), text.c_str());
 }
 
+// Visible part of the NTSC filter's output: SNES pixel n covers output pixels
+// (n * 7 + 8) / 3 to (n * 7 + 15) / 3, with filter blur either side
+static void ntscCrop(unsigned& x, unsigned& w) {
+    x = overscan_l ? (overscan_l * 7 + 8) / 3 : 0;
+    w = SNES_NTSC_OUT_WIDTH - x - (overscan_r ? (overscan_r * 7 + 6) / 3 : 0);
+}
+
+// Set the colour palette, and generate the NTSC filter if it is enabled
+static void colourSetup(void) {
+    static const snes_ntsc_setup_t *presets[] = {
+        &snes_ntsc_composite, &snes_ntsc_svideo, &snes_ntsc_rgb,
+        &snes_ntsc_monochrome
+    };
+
+    Bsnes::setVideoColourParams(c_luminance, c_saturation, c_gamma);
+
+    if (ntsc_filter) {
+        // The colour settings reach the filter through the palette
+        std::vector<uint32_t> palette(32768);
+        Bsnes::setVideoColourRaw(palette.data());
+        snes_ntsc_setup_t setup = *presets[ntsc_filter - 1];
+        setup.palette = palette.data();
+        snes_ntsc_init(&ntsc, &setup);
+    }
+}
+
 static float aspectRatio(void) {
     float aspect_ratio = ASPECT_NTSC;
 
@@ -214,7 +246,15 @@ static float aspectRatio(void) {
         }
     }
 
-    return ((VIDEO_WIDTH - (overscan_l + overscan_r)) * aspect_ratio) /
+    // Displayed width in SNES pixels: the NTSC filter outputs 7 per 3
+    double w = VIDEO_WIDTH - (overscan_l + overscan_r);
+    if (ntsc_filter) {
+        unsigned x, nw;
+        ntscCrop(x, nw);
+        w = nw * 3.0 / 7.0;
+    }
+
+    return (w * aspect_ratio) /
         (double(VIDEO_HEIGHT) - (overscan_t + overscan_b));
 }
 
@@ -394,15 +434,28 @@ static void check_variables(bool first_run) {
         }
     }
 
+    // NTSC Filter
+    var.key = "bsnes_jg_ntsc_filter";
+    var.value = NULL;
+
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
+        static const char *modes[] = {
+            "off", "composite", "svideo", "rgb", "monochrome"
+        };
+        for (int i = 0; i < 5; ++i) {
+            if (!strcmp(var.value, modes[i]) && ntsc_filter != i) {
+                ntsc_filter = i;
+                adjust_colours = true;
+            }
+        }
+    }
+
     if (adjust_colours || first_run)
-        Bsnes::setVideoColourParams(c_luminance, c_saturation, c_gamma);
+        colourSetup();
 
     // Refresh geometry
     struct retro_system_av_info avinfo;
     retro_get_system_av_info(&avinfo);
-    avinfo.geometry.base_width = unsigned(VIDEO_WIDTH - (overscan_l + overscan_r)),
-    avinfo.geometry.base_height = unsigned(VIDEO_HEIGHT - (overscan_t + overscan_b)),
-    avinfo.geometry.aspect_ratio = aspectRatio();
     environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &avinfo);
 }
 
@@ -557,11 +610,26 @@ static void videoFrame(const void*, unsigned w, unsigned h, unsigned pitch) {
     hmult = w / VIDEO_WIDTH;
     vmult = h / VIDEO_HEIGHT;
 
+    if (ntsc_filter) {
+        // Filter each field separately so burst phase follows the scanlines
+        for (int f = 0; f < vmult; ++f) {
+            snes_ntsc_blit(&ntsc, vbuf + f * pitch, pitch * vmult, 0,
+                VIDEO_HEIGHT, nbuf + f * SNES_NTSC_OUT_WIDTH,
+                SNES_NTSC_OUT_WIDTH * vmult);
+        }
+
+        unsigned x;
+        ntscCrop(x, w);
+        vptr = nbuf + x;
+        pitch = SNES_NTSC_OUT_WIDTH;
+    }
+    else {
+        vptr += (hmult * overscan_l);
+        w -= (overscan_l + overscan_r) * hmult;
+    }
+
     vptr += overscan_t * pitch * vmult;
     h -= (overscan_t + overscan_b) * vmult;
-
-    vptr += (hmult * overscan_l);
-    w -= (overscan_l + overscan_r) * hmult;
 
     video_cb(vptr, w, h, pitch << 2);
 }
@@ -622,10 +690,18 @@ static int pollLightgun(const void*, unsigned port, unsigned phase) {
 
     switch (phase) {
         case 0: { // X
-            int vwidth = ((VIDEO_WIDTH << 1) / hmult) - (overscan_l + overscan_r);
             b = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
-            b = (b + 0x7fff) * vwidth / (0x7fff * 2);
-            b += overscan_l;
+            if (ntsc_filter) { // Output pixel, then SNES pixel at 3 per 7
+                unsigned x, w;
+                ntscCrop(x, w);
+                b = (b + 0x7fff) * int(w) / (0x7fff * 2) + int(x);
+                b = (b * 3 - 8) / 7;
+            }
+            else {
+                int vwidth = ((VIDEO_WIDTH << 1) / hmult) - (overscan_l + overscan_r);
+                b = (b + 0x7fff) * vwidth / (0x7fff * 2);
+                b += overscan_l;
+            }
             if (input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_RELOAD))
                 b = 1026; // Pretend to be aiming offscreen
             break;
@@ -836,10 +912,14 @@ void retro_get_system_av_info(struct retro_system_av_info *info) {
         .sample_rate = SAMPLERATE
     };
 
+    unsigned x, w = VIDEO_WIDTH - (overscan_l + overscan_r);
+    if (ntsc_filter)
+        ntscCrop(x, w);
+
     info->geometry = (struct retro_game_geometry) {
-        .base_width   = unsigned(VIDEO_WIDTH - (overscan_l + overscan_r)),
+        .base_width   = w,
         .base_height  = unsigned(VIDEO_HEIGHT - (overscan_t + overscan_b)),
-        .max_width    = VIDEO_WIDTH << 1,
+        .max_width    = SNES_NTSC_OUT_WIDTH,
         .max_height   = VIDEO_HEIGHT << 1,
         .aspect_ratio = aspectRatio()
     };
