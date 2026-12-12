@@ -50,7 +50,7 @@ struct serializer;
    the format, raise this value and guard the new data with it.
 
    0x00020002: auto-joypad polling state
-   0x00020104: SPC7110 and BS Memory stackless operation state
+   0x00020104: SPC7110, BS Memory and PPU sprite fetch stackless state
 */
 static const unsigned serializerVersion = 0x00020104;
 

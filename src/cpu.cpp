@@ -1119,7 +1119,7 @@ void CPU::synchronizeSMP() {
 }
 
 void CPU::synchronizePPU() {
-  if(ppu.clock < 0) scheduler.resume(ppu.thread);
+  while(ppu.clock < 0) ppu.main();
 }
 
 void CPU::synchronizeCoprocessors() {

@@ -172,7 +172,6 @@ void System::serializeAll(serializer& s, bool synchronize) {
   if(!synchronize) {
     cpu.serializeStack(s);
     smp.serializeStack(s);
-    ppu.serializeStack(s);
     for(Thread* coprocessor : cpu.coprocessors) {
       if(coprocessor->thread) coprocessor->serializeStack(s);
     }
@@ -250,7 +249,6 @@ void System::runToSaveNormal() {
   };
 
   synchronize(smp.thread);
-  synchronize(ppu.thread);
   for(Thread* coprocessor : cpu.coprocessors) {
     if(coprocessor->thread) synchronize(coprocessor->thread);
   }
@@ -276,7 +274,6 @@ void System::runToSaveSpecial() {
     if(!synchronize(smp.thread)) continue;
     if(!synchronize(cpu.thread)) continue;
     if(!synchronize(smp.thread)) continue;
-    if(!synchronize(ppu.thread)) continue;
 
     bool synchronized = true;
     for(Thread* coprocessor : cpu.coprocessors) {

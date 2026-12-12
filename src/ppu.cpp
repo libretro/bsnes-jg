@@ -40,7 +40,24 @@ static const unsigned oamObjectHeight1[] = {16, 32, 64, 32, 64, 64, 64, 32};
 static const unsigned oamObjectWidth0[] = { 8,  8,  8, 16, 16, 32, 16, 16};
 static const unsigned oamObjectWidth1[] = {16, 32, 64, 32, 64, 64, 32, 32};
 
+//runs the PPU from where it stopped until it has caught up with the CPU or
+//reached the end of the scanline. hcounter() is the position in the scanline:
+//at 0, nothing has been done for the scanline yet
 void PPU::main() {
+  if(hcounter() == 0) beginScanline();
+
+  if(vcounter() > 240) {
+    do step(); while(clock < 0 && hcounter());
+    return;
+  }
+
+  if(hcounter() < 1080 && !cycles()) return;
+  if(!obj.fetch()) return;
+  //H = 1352 (max)
+  do step(); while(clock < 0 && hcounter());
+}
+
+void PPU::beginScanline() {
   if(vcounter() == 0) {
     if(display.overscan && !io.overscan) {
       //when disabling overscan, clear the overscan area that won't be rendered to:
@@ -63,37 +80,35 @@ void PPU::main() {
   obj.scanline();
   window.scanline();
   screen.scanline();
+}
 
-  if(vcounter() > 240) {
-    step(hperiod());
-    return;
-  }
-
-  #define cycles02(index) cycle<index>()
-  #define cycles04(index) cycles02(index); cycles02(index +  2)
-  #define cycles08(index) cycles04(index); cycles04(index +  4)
-  #define cycles16(index) cycles08(index); cycles08(index +  8)
-  #define cycles32(index) cycles16(index); cycles16(index + 16)
-  #define cycles64(index) cycles32(index); cycles32(index + 32)
-  cycles16(   0);
-  cycles04(  16);
-  //H =   20
-  cycles04(  20);
-  cycles04(  24);
-  //H =   28
-  cycles04(  28);
-  cycles32(  32);
+//H = 0..1078, carrying on from wherever the previous call stopped: cycles
+//before that are skipped. returns false if the PPU caught up with the CPU
+//before the end
+bool PPU::cycles() {
+  unsigned from = hcounter();
+  #define cycles02(index) if(from <= index) { cycle<index>(); if(clock >= 0) return false; }
+  #define cycles04(index) cycles02(index) cycles02(index +  2)
+  #define cycles08(index) cycles04(index) cycles04(index +  4)
+  #define cycles16(index) cycles08(index) cycles08(index +  8)
+  #define cycles32(index) cycles16(index) cycles16(index + 16)
+  #define cycles64(index) cycles32(index) cycles32(index + 32)
+  cycles64(   0)
   //H=64..1022 is 30 identical 32-clock groups; roll them into a loop.
-  for(unsigned n = 0; n < 30; ++n) {
-    cycleGroup8<0>(); cycleGroup8<2>(); cycleGroup8<4>(); cycleGroup8<6>();
+  if(hcounter() < 1024) {
+    from = hcounter() & 31;  //only the first group can be partly done
+    do {
+      if(!cycleGroup8<0>(from) || !cycleGroup8<2>(from)
+      || !cycleGroup8<4>(from) || !cycleGroup8<6>(from)) return false;
+      from = 0;
+    } while(hcounter() < 1024);
+    from = 1024;
   }
-  cycles32(1024);
-  cycles16(1056);
-  cycles08(1072);
+  cycles32(1024)
+  cycles16(1056)
+  cycles08(1072)
   //H = 1080
-  obj.fetch();
-  //H = 1352 (max)
-  step(hperiod() - hcounter());
+  return true;
 }
 
 bool PPU::overscan() const {
@@ -223,12 +238,18 @@ void PPU::cycleRenderPixel() {
   screen.run();
 }
 
+//8 clocks of a 32-clock group, skipping those before from
 template<unsigned Fetch>
-void PPU::cycleGroup8() {
-  cycleObjectEvaluate();  cycleBackgroundFetch<Fetch>();      cycleBackgroundBelow(); step();
-  cycleBackgroundAbove(); cycleRenderPixel();                                         step();
-                          cycleBackgroundFetch<Fetch + 1>();  cycleBackgroundBelow(); step();
-  cycleBackgroundAbove(); cycleRenderPixel();                                         step();
+bool PPU::cycleGroup8(unsigned from) {
+  #define at(offset) if(from <= Fetch * 4 + offset)
+  #define next step(); if(clock >= 0) return false;
+  at(0) { cycleObjectEvaluate();  cycleBackgroundFetch<Fetch>();      cycleBackgroundBelow(); next }
+  at(2) { cycleBackgroundAbove(); cycleRenderPixel();                                         next }
+  at(4) {                         cycleBackgroundFetch<Fetch + 1>();  cycleBackgroundBelow(); next }
+  at(6) { cycleBackgroundAbove(); cycleRenderPixel();                                         next }
+  #undef at
+  #undef next
+  return true;
 }
 
 template<unsigned Cycle>
@@ -1471,6 +1492,10 @@ void PPU::Object::scanline() {
   for(unsigned n = 0; n < 32; ++n) oamItem[n].valid = 0;
   for(unsigned n = 0; n < 34; ++n) oamTile[n].valid = 0;
 
+  fetchState.stage = FetchState::Items;
+  fetchState.items = 32;
+  fetchState.steps = 0;
+
   if(t.y == ppu.vdisp() && !ppu.io.displayDisable) addressReset();
   if(t.y >= ppu.vdisp() - 1 || ppu.io.displayDisable) return;
 }
@@ -1532,76 +1557,120 @@ void PPU::Object::run() {
   }
 }
 
-void PPU::Object::fetch() {
+//fetches the tiles of the sprites evaluate() found, from H=1080. stops when
+//the PPU has caught up with the CPU and returns false, leaving where it was in
+//fetchState; returns true once everything has been fetched
+bool PPU::Object::fetch() {
+  FetchState& f = fetchState;
   auto oamItem = t.item[t.active];
   auto oamTile = t.tile[t.active];
 
-  for(unsigned i = 32; i--;) {
-    if(!oamItem[i].valid) continue;
+  while(true) {
+    while(f.steps) {
+      --f.steps;
+      ppu.step();
+      if(ppu.clock >= 0) return false;
+    }
 
-    if(ppu.io.displayDisable || ppu.vcounter() >= ppu.vdisp() - 1) {
-      ppu.step(8);
+    switch(f.stage) {
+    case FetchState::Items: {
+      if(!f.items) {
+        io.timeOver  |= (t.tileCount > 34) & 1;
+        io.rangeOver |= (t.itemCount > 32) & 1;
+        f.stage = FetchState::Done;
+        return true;
+      }
+      if(!oamItem[--f.items].valid) continue;
+
+      if(ppu.io.displayDisable || ppu.vcounter() >= ppu.vdisp() - 1) {
+        f.steps = 4;
+        continue;
+      }
+
+      ppu.latch.oamAddress = 0x0200 + (oamItem[f.items].index >> 2);
+      const OAM::Object& sprite = oam.object[oamItem[f.items].index];
+      beginItem(sprite);
+      f.stage = FetchState::Tiles;
+      f.tile = 0;
       continue;
     }
 
-    ppu.latch.oamAddress = 0x0200 + (oamItem[i].index >> 2);
-    const OAM::Object& sprite = oam.object[oamItem[i].index];
+    case FetchState::Tiles: {
+      const OAM::Object& sprite = oam.object[oamItem[f.items].index];
+      for(; f.tile < f.width; ++f.tile) {
+        unsigned sx = (f.x + (f.tile << 3)) & 511;
+        if(f.x != 256 && sx >= 256 && sx + 7 < 512) continue;
+        if(t.tileCount++ >= 34) break;
 
-    unsigned tileWidth = sprite.width() >> 3;
-    int x = sprite.x;
-    int y = (t.y - sprite.y) & 0xff;
-    if(io.interlace) y <<= 1;
+        unsigned n = t.tileCount - 1;
+        oamTile[n].valid = 1;
+        oamTile[n].x = sx;
+        oamTile[n].priority = sprite.priority;
+        oamTile[n].palette = 128 + (sprite.palette << 4);
+        oamTile[n].hflip = sprite.hflip;
 
-    if(sprite.vflip) {
-      if(sprite.width() == sprite.height()) {
-        y = sprite.height() - 1 - y;
-      } else if(y < (int)sprite.width()) {
-        y = sprite.width() - 1 - y;
-      } else {
-        y = sprite.width() + (sprite.width() - 1) - (y - sprite.width());
+        unsigned mx = !sprite.hflip ? f.tile : f.width - 1 - f.tile;
+        unsigned pos = f.tiledataAddress + ((f.chry + ((f.chrx + mx) & 15)) << 4);
+        f.address = (pos & 0xfff0) + (f.y & 7);
+
+        if(!ppu.io.displayDisable)
+        oamTile[n].data  = ppu.vram[f.address + 0] <<  0;
+        f.stage = FetchState::Read;
+        f.steps = 2;
+        break;
       }
+      if(f.stage != FetchState::Read) f.stage = FetchState::Items;
+      continue;
     }
 
-    if(io.interlace) {
-      y = !sprite.vflip ? y + ppu.field() : y - ppu.field();
+    case FetchState::Read:
+      if(!ppu.io.displayDisable)
+      oamTile[t.tileCount - 1].data |= ppu.vram[f.address + 8] << 16;
+      f.stage = FetchState::Tiles;
+      f.steps = 2;
+      ++f.tile;
+      continue;
+
+    default:
+      return true;
     }
+  }
+}
 
-    x &= 511;
-    y &= 255;
+//captures what the tiles of a sprite are fetched with as it begins
+void PPU::Object::beginItem(const OAM::Object& sprite) {
+  unsigned tileWidth = sprite.width() >> 3;
+  int x = sprite.x;
+  int y = (t.y - sprite.y) & 0xff;
+  if(io.interlace) y <<= 1;
 
-    uint16_t tiledataAddress = io.tiledataAddress;
-    if(sprite.nameselect) tiledataAddress += (1 + io.nameselect) << 12;
-    uint16_t chrx =  (sprite.character & 15);
-    uint16_t chry = (((sprite.character >> 4) + (y >> 3)) & 15) << 4;
-
-    for(unsigned tx = 0; tx < tileWidth; ++tx) {
-      unsigned sx = (x + (tx << 3)) & 511;
-      if(x != 256 && sx >= 256 && sx + 7 < 512) continue;
-      if(t.tileCount++ >= 34) break;
-
-      unsigned n = t.tileCount - 1;
-      oamTile[n].valid = 1;
-      oamTile[n].x = sx;
-      oamTile[n].priority = sprite.priority;
-      oamTile[n].palette = 128 + (sprite.palette << 4);
-      oamTile[n].hflip = sprite.hflip;
-
-      unsigned mx = !sprite.hflip ? tx : tileWidth - 1 - tx;
-      unsigned pos = tiledataAddress + ((chry + ((chrx + mx) & 15)) << 4);
-      uint16_t address = (pos & 0xfff0) + (y & 7);
-
-      if(!ppu.io.displayDisable)
-      oamTile[n].data  = ppu.vram[address + 0] <<  0;
-      ppu.step(4);
-
-      if(!ppu.io.displayDisable)
-      oamTile[n].data |= ppu.vram[address + 8] << 16;
-      ppu.step(4);
+  if(sprite.vflip) {
+    if(sprite.width() == sprite.height()) {
+      y = sprite.height() - 1 - y;
+    } else if(y < (int)sprite.width()) {
+      y = sprite.width() - 1 - y;
+    } else {
+      y = sprite.width() + (sprite.width() - 1) - (y - sprite.width());
     }
   }
 
-  io.timeOver  |= (t.tileCount > 34) & 1;
-  io.rangeOver |= (t.itemCount > 32) & 1;
+  if(io.interlace) {
+    y = !sprite.vflip ? y + ppu.field() : y - ppu.field();
+  }
+
+  x &= 511;
+  y &= 255;
+
+  uint16_t tiledataAddress = io.tiledataAddress;
+  if(sprite.nameselect) tiledataAddress += (1 + io.nameselect) << 12;
+
+  FetchState& f = fetchState;
+  f.width = tileWidth;
+  f.x = x;
+  f.y = y;
+  f.tiledataAddress = tiledataAddress;
+  f.chrx =  (sprite.character & 15);
+  f.chry = (((sprite.character >> 4) + (y >> 3)) & 15) << 4;
 }
 
 void PPU::Object::power() {
@@ -1660,6 +1729,11 @@ void PPU::Object::power() {
   output.above.priority = 0;
   output.below.palette = 0;
   output.below.priority = 0;
+
+  //a new scanline begins the fetch: until then (a state from before fetch
+  //state was saved can be in the middle of one), there is nothing to fetch
+  fetchState = {};
+  fetchState.stage = FetchState::Done;
 }
 
 void PPU::Window::scanline() {
@@ -2154,6 +2228,20 @@ void PPU::Object::serialize(serializer& s) {
   s.integer(t.itemCount);
   s.integer(t.tileCount);
 
+  if(s.version >= 0x00020104) {
+    s.integer(fetchState.stage);
+    s.integer(fetchState.items);
+    s.integer(fetchState.tile);
+    s.integer(fetchState.steps);
+    s.integer(fetchState.width);
+    s.integer(fetchState.x);
+    s.integer(fetchState.y);
+    s.integer(fetchState.tiledataAddress);
+    s.integer(fetchState.chrx);
+    s.integer(fetchState.chry);
+    s.integer(fetchState.address);
+  }
+
   s.integer(t.active);
   for(unsigned p = 0; p < 2; ++p) {
     for(unsigned n = 0; n < 32; ++n) {
@@ -2384,30 +2472,9 @@ void PPU::setCallback(void *ptr, void (*cb)(const void*, unsigned, unsigned, uns
   videoFrame = cb;
 }
 
-void PPU::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
 void PPU::step() {
   tick(2);
   clock += 2;
-  synchronizeCPU();
-}
-
-void PPU::step(unsigned clocks) {
-  clocks >>= 1;
-  while(clocks--) {
-    tick(2);
-    clock += 2;
-    synchronizeCPU();
-  }
-}
-
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    ppu.main();
-  }
 }
 
 bool PPU::load() {
@@ -2419,7 +2486,7 @@ bool PPU::load() {
 }
 
 void PPU::power(bool reset) {
-  create(Enter, system.cpuFrequency());
+  attach(nullptr, system.cpuFrequency());  //run by CPU::synchronizePPU()
   PPUcounter::reset();
 
   std::function<uint8_t (unsigned, uint8_t)> reader = memfn(&PPU::readIO, this);
