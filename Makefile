@@ -54,8 +54,8 @@ INCLUDES_BIN = $(INCLUDES_JG) $(CFLAGS_SDL3) $(CFLAGS_SAMPLERATE)
 LIBS_BIN = $(LIBS_SDL3) $(LIBS_SAMPLERATE)
 
 # TODO: Use -Wstrict-overflow=5 which is the highest level
-WARNINGS_MIN := $(WARNINGS_DEF) -Wformat=2 -Wstrict-overflow=2
-WARNINGS_ALL := $(WARNINGS_MIN) -Wmissing-noreturn -Wcast-align -Wcast-qual
+WARNINGS_ALL := $(WARNINGS_DEF) -Wformat=2 -Wstrict-overflow=2 \
+	-Wmissing-noreturn -Wcast-align -Wcast-qual
 WARNINGS_CXX := $(WARNINGS_ALL) -Wnon-virtual-dtor -Woverloaded-virtual
 WARNINGS_C := $(WARNINGS_ALL) -Wmissing-prototypes -pedantic
 
