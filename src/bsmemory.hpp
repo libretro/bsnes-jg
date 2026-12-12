@@ -47,7 +47,6 @@ struct BSMemory : Thread, Memory {
   void writable(bool);
 
   BSMemory();
-  void synchronizeCPU();
   void main();
   void step(unsigned);
 
@@ -97,6 +96,7 @@ private:
     uint8_t read(unsigned);
     void write(unsigned, uint8_t);
     void erase();
+    void finishErase();
     void lock();
     void update();
 
@@ -164,6 +164,8 @@ private:
     Disable,
   };};
   uint8_t readyBusyMode;
+
+  uint8_t eraseBlock;  //block being erased plus one, or zero when idle
 
   struct Queue {
     void flush();

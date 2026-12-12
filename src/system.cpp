@@ -103,18 +103,22 @@ bool System::unserialize(serializer& s) {
   s.boolean(placeholder);
 
   if (signature == 0x31545342) {
-    /* When the state format changed during the 2.0.2 dev cycle, the size
-       increased by 10. Do update this whenever the state format changes!!
-    */
-    if ((serializeSize + 10) != information.serializeSize[synchronize]
-       || (std::string{version} != SerializerVersion))
+    if (std::string{version} != SerializerVersion)
       return false;
     logger.log(Logger::WRN, "Loading deprecated state version, success not guaranteed.\n");
     s.version = 0;
   }
-  else if ((signature != serializerVersion) || (serializeSize != information.serializeSize[synchronize])) {
+  else if (signature >= 0x00020002 && signature <= serializerVersion) {
+    s.version = signature;
+  }
+  else {
     return false;
   }
+
+  if (serializeSize != (s.version == serializerVersion
+      ? information.serializeSize[synchronize]
+      : serializeInit(synchronize, s.version)))
+    return false;
 
   if(synchronize) power(/* reset = */ false);
   serializeAll(s, synchronize);
@@ -178,8 +182,9 @@ void System::serializeAll(serializer& s, bool synchronize) {
 //perform dry-run state save:
 //determines exactly how many bytes are needed to save state for this cartridge,
 //as amount varies per game (eg different RAM sizes, special chips, etc.)
-unsigned System::serializeInit(bool synchronize) {
+unsigned System::serializeInit(bool synchronize, unsigned stateVersion) {
   serializer s;
+  s.version = stateVersion;
 
   unsigned signature = 0;
   unsigned serializeSize = 0;

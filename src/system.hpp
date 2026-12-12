@@ -65,7 +65,7 @@ private:
   } information;
 
   void serializeAll(serializer&, bool);
-  unsigned serializeInit(bool);
+  unsigned serializeInit(bool, unsigned = serializerVersion);
 
   bool states_special = false;
 };

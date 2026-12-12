@@ -43,8 +43,16 @@ struct serializer;
    least to most significant byte. The previously used "signature" in the state
    is used to determine whether the state was created previous to the first
    post-fork state format break.
+
+   Older states remain loadable: while loading, version holds the version the
+   state was saved with (0 for pre-fork states), and anything added to the
+   format since is only serialized when version is new enough. When changing
+   the format, raise this value and guard the new data with it.
+
+   0x00020002: auto-joypad polling state
+   0x00020104: SPC7110 and BS Memory stackless operation state
 */
-static const unsigned serializerVersion = 0x00020002;
+static const unsigned serializerVersion = 0x00020104;
 
 template<typename T>
 struct has_serialize {
