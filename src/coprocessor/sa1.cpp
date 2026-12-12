@@ -279,54 +279,82 @@ void SA1::IRAM::writeSA1(unsigned address, uint8_t data) {
 }
 
 //direct data transfer
-void SA1::dmaNormal() {
-  while(mmio.dtc--) {
-    uint8_t data = r.mdr;
-
-    uint32_t source = mmio.dsa++;
-    source &= 0xffffff;
-
-    uint32_t target = mmio.dda++;
-    target &= 0xffffff;
+//a DMA the SA-1 starts carries on from where it stalled. one the CPU starts
+//runs all at once in the CPU's time, as it never stalls
+void SA1::dmaNormal(Transfer& t) {
+  while(t.active || mmio.dtc--) {
+    if(!t.active) {
+      t.active = true;
+      t.data = r.mdr;
+      t.source = mmio.dsa++ & 0xffffff;
+      t.target = mmio.dda++ & 0xffffff;
+    }
 
     if(mmio.sd == DMA::SourceROM && mmio.dd == DMA::DestBWRAM) {
-      step();
-      step();
-      if(bwram.conflict()) step();
-      if(bwram.conflict()) step();
-      data = rom.readSA1(source, data);
-      bwram.write(target, data);
+      if(!wait(t.phase, 2, Conflict::BWRAM, Conflict::BWRAM)) return;
+      t.data = rom.readSA1(t.source, t.data);
+      bwram.write(t.target, t.data);
     }
 
     if(mmio.sd == DMA::SourceROM && mmio.dd == DMA::DestIRAM) {
-      step();
-      if(iram.conflict() || rom.conflict()) step();
-      if(iram.conflict()) step();
-      data = rom.readSA1(source, data);
-      iram.write(target, data);
+      if(!wait(t.phase, 1, Conflict::IRAMROM, Conflict::IRAM)) return;
+      t.data = rom.readSA1(t.source, t.data);
+      iram.write(t.target, t.data);
     }
 
     if(mmio.sd == DMA::SourceBWRAM && mmio.dd == DMA::DestIRAM) {
-      step();
-      step();
-      if(bwram.conflict() || iram.conflict()) step();
-      if(bwram.conflict()) step();
-      data = bwram.read(source, data);
-      iram.write(target, data);
+      if(!wait(t.phase, 2, Conflict::BWRAMIRAM, Conflict::BWRAM)) return;
+      t.data = bwram.read(t.source, t.data);
+      iram.write(t.target, t.data);
     }
 
     if(mmio.sd == DMA::SourceIRAM && mmio.dd == DMA::DestBWRAM) {
-      step();
-      step();
-      if(bwram.conflict() || iram.conflict()) step();
-      if(bwram.conflict()) step();
-      data = iram.read(source, data);
-      bwram.write(target, data);
+      if(!wait(t.phase, 2, Conflict::BWRAMIRAM, Conflict::BWRAM)) return;
+      t.data = iram.read(t.source, t.data);
+      bwram.write(t.target, t.data);
     }
+    t.active = false;
   }
 
+  t.running = false;
   mmio.dma_irqfl = true;
   if(mmio.dma_irqen) mmio.dma_irqcl = 0;
+}
+
+//the CPU starts a DMA: it runs now, in a transfer of its own. stalled is
+//left from when the SA-1 last stalled
+void SA1::dmaNormalCPU() {
+  Transfer t = {};
+  fromCPU = true;
+  stalled = false;
+  dmaNormal(t);
+  fromCPU = false;
+}
+
+bool SA1::conflict(unsigned kind) const {
+  switch(kind) {
+  case Conflict::ROM: return rom.conflict();
+  case Conflict::BWRAM: return bwram.conflict();
+  case Conflict::IRAM: return iram.conflict();
+  case Conflict::IRAMROM: return iram.conflict() || rom.conflict();
+  case Conflict::BWRAMIRAM: return bwram.conflict() || iram.conflict();
+  }
+  return false;
+}
+
+//the steps of an access: fixed ones, then one for each conflict that holds
+//when its turn comes. done counts the steps done, so an access that stalled
+//carries on with the step it stalled at
+bool SA1::wait(uint8_t& done, unsigned fixed, unsigned first, unsigned second) {
+  for(; done < fixed + 2; ++done) {
+    bool pending = resuming && !fromCPU;
+    if(pending || done < fixed || conflict(done == fixed ? first : second)) {
+      step();
+      if(stalled) return false;
+    }
+  }
+  done = 0;
+  return true;
 }
 
 //type-1 character conversion
@@ -418,34 +446,35 @@ void SA1::idle() {
 //RTx, JMx, JSx
 void SA1::idleJump() {
   //ROM access penalty cycle: does not apply to BWRAM or IRAM
-  if((r.pc.d & 0x408000) == 0x008000  //00-3f,80-bf:8000-ffff
+  if(resuming
+  || (r.pc.d & 0x408000) == 0x008000  //00-3f,80-bf:8000-ffff
   || (r.pc.d & 0xc00000) == 0xc00000  //c0-ff:0000-ffff
   ) {
-    step();
-    if(rom.conflict()) step();
+    wait(phase, 1, Conflict::ROM, Conflict::None);
   }
 }
 
 //Bxx
 void SA1::idleBranch() {
-  if(r.pc.d & 1) idleJump();
+  if(resuming || r.pc.d & 1) idleJump();
 }
 
+//an access that stalled carries on with the address and data it began with
 uint8_t SA1::read(unsigned address) {
+  if(resuming) address = r.mar;
   r.mar = address & 0xffffff;
   uint8_t data = r.mdr;
 
   if((address & 0x40fe00) == 0x002200  //00-3f,80-bf:2200-23ff
   ) {
-    step();
+    if(!wait(phase, 1, Conflict::None, Conflict::None)) return 0;
     return r.mdr = readIOSA1(address, data);
   }
 
   if((address & 0x408000) == 0x008000  //00-3f,80-bf:8000-ffff
   || (address & 0xc00000) == 0xc00000  //c0-ff:0000-ffff
   ) {
-    step();
-    if(rom.conflict()) step();
+    if(!wait(phase, 1, Conflict::ROM, Conflict::None)) return 0;
     return r.mdr = rom.readSA1(address, data);
   }
 
@@ -453,10 +482,7 @@ uint8_t SA1::read(unsigned address) {
   || (address & 0xe00000) == 0x400000  //40-5f:0000-ffff
   || (address & 0xf00000) == 0x600000  //60-6f:0000-ffff
   ) {
-    step();
-    step();
-    if(bwram.conflict()) step();
-    if(bwram.conflict()) step();
+    if(!wait(phase, 2, Conflict::BWRAM, Conflict::BWRAM)) return 0;
     if((address & 1 << 22) && (address & 1 << 21)) return r.mdr = bwram.readBitmap(address & 0xfffff, data);
     if((address & 1 << 22)) return r.mdr = bwram.readLinear(address, data);
     return r.mdr = bwram.readSA1(address, data);
@@ -465,31 +491,33 @@ uint8_t SA1::read(unsigned address) {
   if((address & 0x40f800) == 0x000000  //00-3f,80-bf:0000-07ff
   || (address & 0x40f800) == 0x003000  //00-3f,80-bf:3000-37ff
   ) {
-    step();
-    if(iram.conflict()) step();
-    if(iram.conflict()) step();
+    if(!wait(phase, 1, Conflict::IRAM, Conflict::IRAM)) return 0;
     return r.mdr = iram.readSA1(address, data);
   }
 
-  step();
+  wait(phase, 1, Conflict::None, Conflict::None);
   return data;
 }
 
+//a write that starts a DMA carries on with it when it stalls
 void SA1::write(unsigned address, uint8_t data) {
+  if(transfer.running) return dmaNormal(transfer);
+  if(resuming) address = r.mar, data = r.mdr;
   r.mar = address & 0xffffff;
   r.mdr = data;
 
   if((address & 0x40fe00) == 0x002200  //00-3f,80-bf:2200-23ff
   ) {
-    step();
-    return writeIOSA1(address, data);
+    if(!wait(phase, 1, Conflict::None, Conflict::None)) return;
+    writeIOSA1(address, data);
+    if(transfer.running) dmaNormal(transfer);
+    return;
   }
 
   if((address & 0x408000) == 0x008000  //00-3f,80-bf:8000-ffff
   || (address & 0xc00000) == 0xc00000  //c0-ff:0000-ffff
   ) {
-    step();
-    if(rom.conflict()) step();
+    if(!wait(phase, 1, Conflict::ROM, Conflict::None)) return;
     return rom.writeSA1(address, data);
   }
 
@@ -497,10 +525,7 @@ void SA1::write(unsigned address, uint8_t data) {
   || (address & 0xe00000) == 0x400000  //40-5f:0000-ffff
   || (address & 0xf00000) == 0x600000  //60-6f:0000-ffff
   ) {
-    step();
-    step();
-    if(bwram.conflict()) step();
-    if(bwram.conflict()) step();
+    if(!wait(phase, 2, Conflict::BWRAM, Conflict::BWRAM)) return;
     if((address & 1 << 22) && (address & 1 << 21)) return bwram.writeBitmap(address & 0xfffff, data);
     if((address & 1 << 22)) return bwram.writeLinear(address, data);
     return bwram.writeSA1(address, data);
@@ -509,14 +534,11 @@ void SA1::write(unsigned address, uint8_t data) {
   if((address & 0x40f800) == 0x000000  //00-3f,80-bf:0000-07ff
   || (address & 0x40f800) == 0x003000  //00-3f,80-bf:3000-37ff
   ) {
-    step();
-    if(iram.conflict()) step();
-    if(iram.conflict()) step();
+    if(!wait(phase, 1, Conflict::IRAM, Conflict::IRAM)) return;
     return iram.writeSA1(address, data);
   }
 
-  step();
-  return;
+  wait(phase, 1, Conflict::None, Conflict::None);
 }
 
 //$230c (VDPL), $230d (VDPH) use this bus to read variable-length data.
@@ -578,7 +600,6 @@ uint8_t SA1::readIOCPU(unsigned address, uint8_t data) {
 }
 
 uint8_t SA1::readIOSA1(unsigned address, uint8_t) {
-  synchronizeCPU();
 
   switch(0x2200 | (address & 0x1ff)) {
 
@@ -788,14 +809,13 @@ void SA1::writeIOCPU(unsigned address, uint8_t data) {
   }
 
   case 0x2231: case 0x2232: case 0x2233: case 0x2234: case 0x2235: case 0x2236: case 0x2237: {
-    return writeIOShared(address, data);
+    return writeIOShared(address, data, false);
   }
 
   }
 }
 
 void SA1::writeIOSA1(unsigned address, uint8_t data) {
-  synchronizeCPU();
 
   switch(0x2200 | (address & 0x1ff)) {
 
@@ -909,7 +929,7 @@ void SA1::writeIOSA1(unsigned address, uint8_t data) {
   }
 
   case 0x2231: case 0x2232: case 0x2233: case 0x2234: case 0x2235: case 0x2236: case 0x2237: {
-    return writeIOShared(address, data);
+    return writeIOShared(address, data, true);
   }
 
   //(DTC) DMA terminal counter
@@ -1036,7 +1056,8 @@ void SA1::writeIOSA1(unsigned address, uint8_t data) {
   }
 }
 
-void SA1::writeIOShared(unsigned address, uint8_t data) {
+//a normal DMA the SA-1 starts runs once its write has finished
+void SA1::writeIOShared(unsigned address, uint8_t data, bool fromSA1) {
   switch(0x2200 | (address & 0x1ff)) {
 
   //(CDMA) character conversion DMA parameters
@@ -1061,7 +1082,7 @@ void SA1::writeIOShared(unsigned address, uint8_t data) {
   case 0x2236: { mmio.dda = (mmio.dda & 0xff00ff) | (data <<  8);
     if(mmio.dmaen) {
       if(mmio.cden == 0 && mmio.dd == DMA::DestIRAM) {
-        dmaNormal();
+        fromSA1 ? (void)(transfer.running = true) : dmaNormalCPU();
       } else if(mmio.cden == 1 && mmio.cdsel == 1) {
         dmaCC1();
       }
@@ -1071,7 +1092,7 @@ void SA1::writeIOShared(unsigned address, uint8_t data) {
   case 0x2237: { mmio.dda = (mmio.dda & 0x00ffff) | (data << 16);
     if(mmio.dmaen) {
       if(mmio.cden == 0 && mmio.dd == DMA::DestBWRAM) {
-        dmaNormal();
+        fromSA1 ? (void)(transfer.running = true) : dmaNormalCPU();
       }
     }
     return;
@@ -1219,51 +1240,67 @@ void SA1::serialize(serializer& s) {
   s.integer(mmio.mr);
 
   s.integer(mmio.overflow);
+
+  if(s.version >= 0x00020104) {
+    s.integer(task);
+    s.integer(phase);
+    s.integer(transfer.source);
+    s.integer(transfer.target);
+    s.integer(transfer.data);
+    s.integer(transfer.phase);
+    s.boolean(transfer.active);
+    s.boolean(transfer.running);
+  }
 }
 
 SA1 sa1;
 
-void SA1::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
+void SA1::Run() {
+  sa1.main();
 }
 
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    sa1.main();
-  }
-}
-
+//runs until it has caught up with the CPU, carrying on with what stalled
 void SA1::main() {
-  if(r.wai) return instructionWait();
-  if(r.stp) return instructionStop();
+  stalled = false;
+  do {
+    if(task == Task::Next) {
+      in.step = 0;
+      if(r.wai) task = Task::Wait;
+      else if(r.stp) task = Task::Stop;
+      else if(mmio.sa1_rdyb || mmio.sa1_resb) task = Task::Sleep;  //SA-1 co-processor is asleep
+      else if(status.interruptPending) {
+        status.interruptPending = false;
+        task = Task::Interrupt;
+      }
+      else task = Task::Execute;
+    }
 
-  if(mmio.sa1_rdyb || mmio.sa1_resb) {
-    //SA-1 co-processor is asleep
-    step();
-    return;
-  }
-
-  if(status.interruptPending) {
-    status.interruptPending = false;
-    interrupt();
-    return;
-  }
-
-  instruction();
+    in.calls = 0;
+    switch(task) {
+    case Task::Wait: instructionWait(); break;
+    case Task::Stop: instructionStop(); break;
+    case Task::Sleep: if(next()) step(); break;
+    case Task::Interrupt: interrupt(); break;
+    case Task::Execute: instruction(); break;
+    }
+    if(stalled) in.step = in.calls - 1;
+    else task = Task::Next;
+  } while(!stalled);
 }
 
 //override R65816::interrupt() to support SA-1 vector location IO registers
 void SA1::interrupt() {
-  read(r.pc.d);
-  idle();
-  if(!r.e) push(r.pc.r24_lsb4.b);
-  push(r.pc.r24_lsb4.h);
-  push(r.pc.r24_lsb4.l);
-  push(r.e ? r.p & ~0x10 : r.p);
-  r.p.i = 1;
-  r.p.d = 0;
-  r.pc.d = r.vector;  //PC bank set to 0x00
+  if(next()) { read(r.pc.d); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(!r.e && next()) { push(r.pc.r24_lsb4.b); if(stalled) return; }
+  if(next()) { push(r.pc.r24_lsb4.h); if(stalled) return; }
+  if(next()) { push(r.pc.r24_lsb4.l); if(stalled) return; }
+  if(next()) {
+    push(r.e ? r.p & ~0x10 : r.p); if(stalled) return;
+    r.p.i = 1;
+    r.p.d = 0;
+    r.pc.d = r.vector;  //PC bank set to 0x00
+  }
 }
 
 void SA1::lastCycle() {
@@ -1297,9 +1334,19 @@ bool SA1::interruptPending() const {
   return status.interruptPending;
 }
 
+//a step that brings the SA-1 level with the CPU stalls it before the
+//counters move, which they do when the SA-1 carries on. steps of a DMA the
+//CPU started never stall, and leave a stalled step alone
 void SA1::step() {
-  clock += (uint64_t)cpu.frequency << 1;
-  synchronizeCPU();
+  if(resuming && !fromCPU) {
+    resuming = false;
+  } else {
+    clock += (uint64_t)cpu.frequency << 1;
+    if(clock >= 0 && !fromCPU) {
+      resuming = stalled = true;
+      return;
+    }
+  }
 
   //adjust counters:
   //note that internally, status counters are in clocks;
@@ -1344,7 +1391,11 @@ void SA1::unload() {
 
 void SA1::power() {
   WDC65816::power();
-  create(Enter, system.cpuFrequency());
+  attach(Run, system.cpuFrequency());
+  task = Task::Next;
+  phase = 0;
+  transfer = {};
+  fromCPU = false;
 
   bwram.dma = false;
   for(unsigned address = 0; address < iram.size(); ++address) {

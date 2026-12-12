@@ -51,7 +51,7 @@ struct serializer;
 
    0x00020002: auto-joypad polling state
    0x00020104: SPC7110, BS Memory, PPU sprite fetch, SMP, SuperFX, Hitachi
-               DSP and ARM DSP stackless state; no ARM THUMB flags
+               DSP, ARM DSP and SA-1 stackless state; no ARM THUMB flags
 */
 static const unsigned serializerVersion = 0x00020104;
 

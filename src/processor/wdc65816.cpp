@@ -69,38 +69,47 @@ void WDC65816::idleIRQ() {
   }
 }
 
+//when resuming, these idle cycles were taken before the stall
 void WDC65816::idle2() {
-  if(D.r16_lsb2.l) idle();
+  if(resuming || D.r16_lsb2.l) idle();
 }
 
 void WDC65816::idle4(uint16_t x, uint16_t y) {
-  if(!XF || x >> 8 != y >> 8) idle();
+  if(resuming || !XF || x >> 8 != y >> 8) idle();
 }
 
 void WDC65816::idle6(uint16_t address) {
-  if(EF && PC.r24_lsb4.h != address >> 8) idle();
+  if(resuming || (EF && PC.r24_lsb4.h != address >> 8)) idle();
 }
 
+//when resuming, PC and S already moved, and the access carries on at the
+//address it began with
 uint8_t WDC65816::fetch() {
-  return read(PC.r24_lsb4.b << 16 | PC.r24_lsb2.w++);
+  unsigned address = PC.r24_lsb4.b << 16 | PC.r24_lsb2.w;
+  if(!resuming) PC.r24_lsb2.w++;
+  return read(address);
 }
 
 uint8_t WDC65816::pull() {
-  EF ? (void)S.r16_lsb2.l++ : (void)S.w++;
+  if(!resuming) EF ? (void)S.r16_lsb2.l++ : (void)S.w++;
   return read(S.w);
 }
 
 void WDC65816::push(uint8_t data) {
   write(S.w, data);
+  if(stalled) return;
   EF ? (void)S.r16_lsb2.l-- : (void)S.w--;
 }
 
 uint8_t WDC65816::pullN() {
-  return read(++S.w);
+  if(!resuming) ++S.w;
+  return read(S.w);
 }
 
 void WDC65816::pushN(uint8_t data) {
-  write(S.w--, data);
+  unsigned address = S.w;
+  if(!resuming) S.w--;
+  write(address, data);
 }
 
 uint8_t WDC65816::readDirect(unsigned address) {
@@ -513,1001 +522,918 @@ uint16_t WDC65816::algorithmTSB16(uint16_t data) {
 }
 
 void WDC65816::ImmediateRead8(alu8 op) {
-  lastCycle();
-  W.r24_lsb4.l = fetch();
-  alu(W.r24_lsb4.l);
+  if(next()) lastCycle();
+  if(next()) { W.r24_lsb4.l = fetch(); if(stalled) return; alu(W.r24_lsb4.l); }
 }
 
 void WDC65816::ImmediateRead16(alu16 op) {
-  W.r24_lsb4.l = fetch();
-  lastCycle();
-  W.r24_lsb4.h = fetch();
-  alu(W.r24_lsb2.w);
+  if(next()) { W.r24_lsb4.l = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.h = fetch(); if(stalled) return; alu(W.r24_lsb2.w); }
 }
 
 void WDC65816::BankRead8(alu8 op) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  lastCycle();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0); if(stalled) return; alu(W.r24_lsb4.l); }
 }
 
 void WDC65816::BankRead16(alu16 op) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0);
-  lastCycle();
-  W.r24_lsb4.h = readBank(V.r24_lsb2.w + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.h = readBank(V.r24_lsb2.w + 1); if(stalled) return; alu(W.r24_lsb2.w); }
 }
 
 void WDC65816::BankRead8(alu8 op, r16 I) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  idle4(V.r24_lsb2.w, V.r24_lsb2.w + I.w);
-  lastCycle();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + I.w + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle4(V.r24_lsb2.w, V.r24_lsb2.w + I.w); if(stalled) return; lastCycle(); }
+  if(next()) {
+    W.r24_lsb4.l = readBank(V.r24_lsb2.w + I.w + 0); if(stalled) return;
+    alu(W.r24_lsb4.l);
+  }
 }
 
 void WDC65816::BankRead16(alu16 op, r16 I) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  idle4(V.r24_lsb2.w, V.r24_lsb2.w + I.w);
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + I.w + 0);
-  lastCycle();
-  W.r24_lsb4.h = readBank(V.r24_lsb2.w + I.w + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle4(V.r24_lsb2.w, V.r24_lsb2.w + I.w); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + I.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) {
+    W.r24_lsb4.h = readBank(V.r24_lsb2.w + I.w + 1); if(stalled) return;
+    alu(W.r24_lsb2.w);
+  }
 }
 
 void WDC65816::LongRead8(alu8 op, r16 I) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  V.r24_lsb4.b = fetch();
-  lastCycle();
-  W.r24_lsb4.l = readLong(V.d + I.w + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.l = readLong(V.d + I.w + 0); if(stalled) return; alu(W.r24_lsb4.l); }
 }
 
 void WDC65816::LongRead16(alu16 op, r16 I) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  V.r24_lsb4.b = fetch();
-  W.r24_lsb4.l = readLong(V.d + I.w + 0);
-  lastCycle();
-  W.r24_lsb4.h = readLong(V.d + I.w + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = fetch(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readLong(V.d + I.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.h = readLong(V.d + I.w + 1); if(stalled) return; alu(W.r24_lsb2.w); }
 }
 
 void WDC65816::DirectRead8(alu8 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  lastCycle();
-  W.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; alu(W.r24_lsb4.l); }
 }
 
 void WDC65816::DirectRead16(alu16 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  W.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  lastCycle();
-  W.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; alu(W.r24_lsb2.w); }
 }
 
 void WDC65816::DirectRead8(alu8 op, r16 I) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  lastCycle();
-  W.r24_lsb4.l = readDirect(U.r24_lsb4.l + I.w + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    W.r24_lsb4.l = readDirect(U.r24_lsb4.l + I.w + 0); if(stalled) return;
+    alu(W.r24_lsb4.l);
+  }
 }
 
 void WDC65816::DirectRead16(alu16 op, r16 I) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  W.r24_lsb4.l = readDirect(U.r24_lsb4.l + I.w + 0);
-  lastCycle();
-  W.r24_lsb4.h = readDirect(U.r24_lsb4.l + I.w + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readDirect(U.r24_lsb4.l + I.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) {
+    W.r24_lsb4.h = readDirect(U.r24_lsb4.l + I.w + 1); if(stalled) return;
+    alu(W.r24_lsb2.w);
+  }
 }
 
 void WDC65816::IndirectRead8(alu8 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  lastCycle();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0); if(stalled) return; alu(W.r24_lsb4.l); }
 }
 
 void WDC65816::IndirectRead16(alu16 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0);
-  lastCycle();
-  W.r24_lsb4.h = readBank(V.r24_lsb2.w + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.h = readBank(V.r24_lsb2.w + 1); if(stalled) return; alu(W.r24_lsb2.w); }
 }
 
 void WDC65816::IndexedIndirectRead8(alu8 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  V.r24_lsb4.l = readDirectX(U.r24_lsb4.l + X.w, 0);
-  V.r24_lsb4.h = readDirectX(U.r24_lsb4.l + X.w, 1);
-  lastCycle();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirectX(U.r24_lsb4.l + X.w, 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirectX(U.r24_lsb4.l + X.w, 1); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0); if(stalled) return; alu(W.r24_lsb4.l); }
 }
 
 void WDC65816::IndexedIndirectRead16(alu16 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  V.r24_lsb4.l = readDirectX(U.r24_lsb4.l + X.w, 0);
-  V.r24_lsb4.h = readDirectX(U.r24_lsb4.l + X.w, 1);
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0);
-  lastCycle();
-  W.r24_lsb4.h = readBank(V.r24_lsb2.w + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirectX(U.r24_lsb4.l + X.w, 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirectX(U.r24_lsb4.l + X.w, 1); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.h = readBank(V.r24_lsb2.w + 1); if(stalled) return; alu(W.r24_lsb2.w); }
 }
 
 void WDC65816::IndirectIndexedRead8(alu8 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  idle4(V.r24_lsb2.w, V.r24_lsb2.w + Y.w);
-  lastCycle();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + Y.w + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { idle4(V.r24_lsb2.w, V.r24_lsb2.w + Y.w); if(stalled) return; lastCycle(); }
+  if(next()) {
+    W.r24_lsb4.l = readBank(V.r24_lsb2.w + Y.w + 0); if(stalled) return;
+    alu(W.r24_lsb4.l);
+  }
 }
 
 void WDC65816::IndirectIndexedRead16(alu16 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  idle4(V.r24_lsb2.w, V.r24_lsb2.w + Y.w);
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + Y.w + 0);
-  lastCycle();
-  W.r24_lsb4.h = readBank(V.r24_lsb2.w + Y.w + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { idle4(V.r24_lsb2.w, V.r24_lsb2.w + Y.w); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + Y.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) {
+    W.r24_lsb4.h = readBank(V.r24_lsb2.w + Y.w + 1); if(stalled) return;
+    alu(W.r24_lsb2.w);
+  }
 }
 
 void WDC65816::IndirectLongRead8(alu8 op, r16 I) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1);
-  V.r24_lsb4.b = readDirectN(U.r24_lsb4.l + 2);
-  lastCycle();
-  W.r24_lsb4.l = readLong(V.d + I.w + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = readDirectN(U.r24_lsb4.l + 2); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.l = readLong(V.d + I.w + 0); if(stalled) return; alu(W.r24_lsb4.l); }
 }
 
 void WDC65816::IndirectLongRead16(alu16 op, r16 I) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1);
-  V.r24_lsb4.b = readDirectN(U.r24_lsb4.l + 2);
-  W.r24_lsb4.l = readLong(V.d + I.w + 0);
-  lastCycle();
-  W.r24_lsb4.h = readLong(V.d + I.w + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = readDirectN(U.r24_lsb4.l + 2); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readLong(V.d + I.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.h = readLong(V.d + I.w + 1); if(stalled) return; alu(W.r24_lsb2.w); }
 }
 
 void WDC65816::StackRead8(alu8 op) {
-  U.r24_lsb4.l = fetch();
-  idle();
-  lastCycle();
-  W.r24_lsb4.l = readStack(U.r24_lsb4.l + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.l = readStack(U.r24_lsb4.l + 0); if(stalled) return; alu(W.r24_lsb4.l); }
 }
 
 void WDC65816::StackRead16(alu16 op) {
-  U.r24_lsb4.l = fetch();
-  idle();
-  W.r24_lsb4.l = readStack(U.r24_lsb4.l + 0);
-  lastCycle();
-  W.r24_lsb4.h = readStack(U.r24_lsb4.l + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readStack(U.r24_lsb4.l + 0); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.h = readStack(U.r24_lsb4.l + 1); if(stalled) return; alu(W.r24_lsb2.w); }
 }
 
 void WDC65816::IndirectStackRead8(alu8 op) {
-  U.r24_lsb4.l = fetch();
-  idle();
-  V.r24_lsb4.l = readStack(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readStack(U.r24_lsb4.l + 1);
-  idle();
-  lastCycle();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + Y.w + 0);
-  alu(W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readStack(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readStack(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    W.r24_lsb4.l = readBank(V.r24_lsb2.w + Y.w + 0); if(stalled) return;
+    alu(W.r24_lsb4.l);
+  }
 }
 
 void WDC65816::IndirectStackRead16(alu16 op) {
-  U.r24_lsb4.l = fetch();
-  idle();
-  V.r24_lsb4.l = readStack(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readStack(U.r24_lsb4.l + 1);
-  idle();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + Y.w + 0);
-  lastCycle();
-  W.r24_lsb4.h = readBank(V.r24_lsb2.w + Y.w + 1);
-  alu(W.r24_lsb2.w);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readStack(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readStack(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + Y.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) {
+    W.r24_lsb4.h = readBank(V.r24_lsb2.w + Y.w + 1); if(stalled) return;
+    alu(W.r24_lsb2.w);
+  }
 }
 
 void WDC65816::BankWrite8(r16 F) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  lastCycle();
-  writeBank(V.r24_lsb2.w + 0, F.r16_lsb2.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + 0, F.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::BankWrite16(r16 F) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  writeBank(V.r24_lsb2.w + 0, F.r16_lsb2.l);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + 1, F.r16_lsb2.h);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { writeBank(V.r24_lsb2.w + 0, F.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + 1, F.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::BankWrite8(r16 F, r16 I) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  idle();
-  lastCycle();
-  writeBank(V.r24_lsb2.w + I.w + 0, F.r16_lsb2.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + I.w + 0, F.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::BankWrite16(r16 F, r16 I) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  idle();
-  writeBank(V.r24_lsb2.w + I.w + 0, F.r16_lsb2.l);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + I.w + 1, F.r16_lsb2.h);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { writeBank(V.r24_lsb2.w + I.w + 0, F.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + I.w + 1, F.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::LongWrite8(r16 I) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  V.r24_lsb4.b = fetch();
-  lastCycle();
-  writeLong(V.d + I.w + 0, A.r16_lsb2.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) { writeLong(V.d + I.w + 0, A.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::LongWrite16(r16 I) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  V.r24_lsb4.b = fetch();
-  writeLong(V.d + I.w + 0, A.r16_lsb2.l);
-  lastCycle();
-  writeLong(V.d + I.w + 1, A.r16_lsb2.h);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = fetch(); if(stalled) return; }
+  if(next()) { writeLong(V.d + I.w + 0, A.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeLong(V.d + I.w + 1, A.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::DirectWrite8(r16 F) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  lastCycle();
-  writeDirect(U.r24_lsb4.l + 0, F.r16_lsb2.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; lastCycle(); }
+  if(next()) { writeDirect(U.r24_lsb4.l + 0, F.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::DirectWrite16(r16 F) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  writeDirect(U.r24_lsb4.l + 0, F.r16_lsb2.l);
-  lastCycle();
-  writeDirect(U.r24_lsb4.l + 1, F.r16_lsb2.h);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { writeDirect(U.r24_lsb4.l + 0, F.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeDirect(U.r24_lsb4.l + 1, F.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::DirectWrite8(r16 F, r16 I) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  lastCycle();
-  writeDirect(U.r24_lsb4.l + I.w + 0, F.r16_lsb2.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) { writeDirect(U.r24_lsb4.l + I.w + 0, F.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::DirectWrite16(r16 F, r16 I) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  writeDirect(U.r24_lsb4.l + I.w + 0, F.r16_lsb2.l);
-  lastCycle();
-  writeDirect(U.r24_lsb4.l + I.w + 1, F.r16_lsb2.h);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { writeDirect(U.r24_lsb4.l + I.w + 0, F.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeDirect(U.r24_lsb4.l + I.w + 1, F.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::IndirectWrite8() {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + 0, A.r16_lsb2.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + 0, A.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::IndirectWrite16() {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  writeBank(V.r24_lsb2.w + 0, A.r16_lsb2.l);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + 1, A.r16_lsb2.h);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { writeBank(V.r24_lsb2.w + 0, A.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + 1, A.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::IndexedIndirectWrite8() {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  V.r24_lsb4.l = readDirectX(U.r24_lsb4.l + X.w, 0);
-  V.r24_lsb4.h = readDirectX(U.r24_lsb4.l + X.w, 1);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + 0, A.r16_lsb2.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirectX(U.r24_lsb4.l + X.w, 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirectX(U.r24_lsb4.l + X.w, 1); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + 0, A.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::IndexedIndirectWrite16() {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  V.r24_lsb4.l = readDirectX(U.r24_lsb4.l + X.w, 0);
-  V.r24_lsb4.h = readDirectX(U.r24_lsb4.l + X.w, 1);
-  writeBank(V.r24_lsb2.w + 0, A.r16_lsb2.l);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + 1, A.r16_lsb2.h);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirectX(U.r24_lsb4.l + X.w, 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirectX(U.r24_lsb4.l + X.w, 1); if(stalled) return; }
+  if(next()) { writeBank(V.r24_lsb2.w + 0, A.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + 1, A.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::IndirectIndexedWrite8() {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  idle();
-  lastCycle();
-  writeBank(V.r24_lsb2.w + Y.w + 0, A.r16_lsb2.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + Y.w + 0, A.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::IndirectIndexedWrite16() {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  idle();
-  writeBank(V.r24_lsb2.w + Y.w + 0, A.r16_lsb2.l);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + Y.w + 1, A.r16_lsb2.h);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { writeBank(V.r24_lsb2.w + Y.w + 0, A.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + Y.w + 1, A.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::IndirectLongWrite8(r16 I) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1);
-  V.r24_lsb4.b = readDirectN(U.r24_lsb4.l + 2);
-  lastCycle();
-  writeLong(V.d + I.w + 0, A.r16_lsb2.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = readDirectN(U.r24_lsb4.l + 2); if(stalled) return; lastCycle(); }
+  if(next()) { writeLong(V.d + I.w + 0, A.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::IndirectLongWrite16(r16 I) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  V.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1);
-  V.r24_lsb4.b = readDirectN(U.r24_lsb4.l + 2);
-  writeLong(V.d + I.w + 0, A.r16_lsb2.l);
-  lastCycle();
-  writeLong(V.d + I.w + 1, A.r16_lsb2.h);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = readDirectN(U.r24_lsb4.l + 2); if(stalled) return; }
+  if(next()) { writeLong(V.d + I.w + 0, A.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeLong(V.d + I.w + 1, A.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::StackWrite8() {
-  U.r24_lsb4.l = fetch();
-  idle();
-  lastCycle();
-  writeStack(U.r24_lsb4.l + 0, A.r16_lsb2.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) { writeStack(U.r24_lsb4.l + 0, A.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::StackWrite16() {
-  U.r24_lsb4.l = fetch();
-  idle();
-  writeStack(U.r24_lsb4.l + 0, A.r16_lsb2.l);
-  lastCycle();
-  writeStack(U.r24_lsb4.l + 1, A.r16_lsb2.h);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { writeStack(U.r24_lsb4.l + 0, A.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeStack(U.r24_lsb4.l + 1, A.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::IndirectStackWrite8() {
-  U.r24_lsb4.l = fetch();
-  idle();
-  V.r24_lsb4.l = readStack(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readStack(U.r24_lsb4.l + 1);
-  idle();
-  lastCycle();
-  writeBank(V.r24_lsb2.w + Y.w + 0, A.r16_lsb2.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readStack(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readStack(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + Y.w + 0, A.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::IndirectStackWrite16() {
-  U.r24_lsb4.l = fetch();
-  idle();
-  V.r24_lsb4.l = readStack(U.r24_lsb4.l + 0);
-  V.r24_lsb4.h = readStack(U.r24_lsb4.l + 1);
-  idle();
-  writeBank(V.r24_lsb2.w + Y.w + 0, A.r16_lsb2.l);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + Y.w + 1, A.r16_lsb2.h);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = readStack(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = readStack(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { writeBank(V.r24_lsb2.w + Y.w + 0, A.r16_lsb2.l); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + Y.w + 1, A.r16_lsb2.h); if(stalled) return; }
 }
 
 void WDC65816::ImpliedModify8(alu8 op, r16& M) {
-  lastCycle();
-  idleIRQ();
-  M.r16_lsb2.l = alu(M.r16_lsb2.l);
+  if(next()) lastCycle();
+  if(next()) { idleIRQ(); if(stalled) return; M.r16_lsb2.l = alu(M.r16_lsb2.l); }
 }
 
 void WDC65816::ImpliedModify16(alu16 op, r16& M) {
-  lastCycle();
-  idleIRQ();
-  M.w = alu(M.w);
+  if(next()) lastCycle();
+  if(next()) { idleIRQ(); if(stalled) return; M.w = alu(M.w); }
 }
 
 void WDC65816::BankModify8(alu8 op) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0);
-  idle();
-  W.r24_lsb4.l = alu(W.r24_lsb4.l);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + 0, W.r24_lsb4.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; W.r24_lsb4.l = alu(W.r24_lsb4.l); lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + 0, W.r24_lsb4.l); if(stalled) return; }
 }
 
 void WDC65816::BankModify16(alu16 op) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0);
-  W.r24_lsb4.h = readBank(V.r24_lsb2.w + 1);
-  idle();
-  W.r24_lsb2.w = alu(W.r24_lsb2.w);
-  writeBank(V.r24_lsb2.w + 1, W.r24_lsb4.h);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + 0, W.r24_lsb4.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + 0); if(stalled) return; }
+  if(next()) { W.r24_lsb4.h = readBank(V.r24_lsb2.w + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; W.r24_lsb2.w = alu(W.r24_lsb2.w); }
+  if(next()) { writeBank(V.r24_lsb2.w + 1, W.r24_lsb4.h); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + 0, W.r24_lsb4.l); if(stalled) return; }
 }
 
 void WDC65816::BankIndexedModify8(alu8 op) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  idle();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + X.w + 0);
-  idle();
-  W.r24_lsb4.l = alu(W.r24_lsb4.l);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + X.w + 0, W.r24_lsb4.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + X.w + 0); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; W.r24_lsb4.l = alu(W.r24_lsb4.l); lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + X.w + 0, W.r24_lsb4.l); if(stalled) return; }
 }
 
 void WDC65816::BankIndexedModify16(alu16 op) {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  idle();
-  W.r24_lsb4.l = readBank(V.r24_lsb2.w + X.w + 0);
-  W.r24_lsb4.h = readBank(V.r24_lsb2.w + X.w + 1);
-  idle();
-  W.r24_lsb2.w = alu(W.r24_lsb2.w);
-  writeBank(V.r24_lsb2.w + X.w + 1, W.r24_lsb4.h);
-  lastCycle();
-  writeBank(V.r24_lsb2.w + X.w + 0, W.r24_lsb4.l);
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readBank(V.r24_lsb2.w + X.w + 0); if(stalled) return; }
+  if(next()) { W.r24_lsb4.h = readBank(V.r24_lsb2.w + X.w + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; W.r24_lsb2.w = alu(W.r24_lsb2.w); }
+  if(next()) { writeBank(V.r24_lsb2.w + X.w + 1, W.r24_lsb4.h); if(stalled) return; lastCycle(); }
+  if(next()) { writeBank(V.r24_lsb2.w + X.w + 0, W.r24_lsb4.l); if(stalled) return; }
 }
 
 void WDC65816::DirectModify8(alu8 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  W.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  idle();
-  W.r24_lsb4.l = alu(W.r24_lsb4.l);
-  lastCycle();
-  writeDirect(U.r24_lsb4.l + 0, W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; W.r24_lsb4.l = alu(W.r24_lsb4.l); lastCycle(); }
+  if(next()) { writeDirect(U.r24_lsb4.l + 0, W.r24_lsb4.l); if(stalled) return; }
 }
 
 void WDC65816::DirectModify16(alu16 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  W.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0);
-  W.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1);
-  idle();
-  W.r24_lsb2.w = alu(W.r24_lsb2.w);
-  writeDirect(U.r24_lsb4.l + 1, W.r24_lsb4.h);
-  lastCycle();
-  writeDirect(U.r24_lsb4.l + 0, W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readDirect(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { W.r24_lsb4.h = readDirect(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; W.r24_lsb2.w = alu(W.r24_lsb2.w); }
+  if(next()) { writeDirect(U.r24_lsb4.l + 1, W.r24_lsb4.h); if(stalled) return; lastCycle(); }
+  if(next()) { writeDirect(U.r24_lsb4.l + 0, W.r24_lsb4.l); if(stalled) return; }
 }
 
 void WDC65816::DirectIndexedModify8(alu8 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  W.r24_lsb4.l = readDirect(U.r24_lsb4.l + X.w + 0);
-  idle();
-  W.r24_lsb4.l = alu(W.r24_lsb4.l);
-  lastCycle();
-  writeDirect(U.r24_lsb4.l + X.w + 0, W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readDirect(U.r24_lsb4.l + X.w + 0); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; W.r24_lsb4.l = alu(W.r24_lsb4.l); lastCycle(); }
+  if(next()) { writeDirect(U.r24_lsb4.l + X.w + 0, W.r24_lsb4.l); if(stalled) return; }
 }
 
 void WDC65816::DirectIndexedModify16(alu16 op) {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  idle();
-  W.r24_lsb4.l = readDirect(U.r24_lsb4.l + X.w + 0);
-  W.r24_lsb4.h = readDirect(U.r24_lsb4.l + X.w + 1);
-  idle();
-  W.r24_lsb2.w = alu(W.r24_lsb2.w);
-  writeDirect(U.r24_lsb4.l + X.w + 1, W.r24_lsb4.h);
-  lastCycle();
-  writeDirect(U.r24_lsb4.l + X.w + 0, W.r24_lsb4.l);
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readDirect(U.r24_lsb4.l + X.w + 0); if(stalled) return; }
+  if(next()) { W.r24_lsb4.h = readDirect(U.r24_lsb4.l + X.w + 1); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; W.r24_lsb2.w = alu(W.r24_lsb2.w); }
+  if(next()) { writeDirect(U.r24_lsb4.l + X.w + 1, W.r24_lsb4.h); if(stalled) return; lastCycle(); }
+  if(next()) { writeDirect(U.r24_lsb4.l + X.w + 0, W.r24_lsb4.l); if(stalled) return; }
 }
 
 void WDC65816::Branch(bool take) {
   if(!take) {
-  lastCycle();
-    fetch();
+    if(next()) lastCycle();
+    if(next()) { fetch(); if(stalled) return; }
   } else {
-    U.r24_lsb4.l = fetch();
-    V.r24_lsb2.w = PC.d + (int8_t)U.r24_lsb4.l;
-    idle6(V.r24_lsb2.w);
-  lastCycle();
-    idle();
-    PC.r24_lsb2.w = V.r24_lsb2.w;
-    idleBranch();
+    if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; V.r24_lsb2.w = PC.d + (int8_t)U.r24_lsb4.l; }
+    if(next()) { idle6(V.r24_lsb2.w); if(stalled) return; lastCycle(); }
+    if(next()) { idle(); if(stalled) return; PC.r24_lsb2.w = V.r24_lsb2.w; }
+    if(next()) { idleBranch(); if(stalled) return; }
   }
 }
 
 void WDC65816::BranchLong() {
-  U.r24_lsb4.l = fetch();
-  U.r24_lsb4.h = fetch();
-  V.r24_lsb2.w = PC.d + (int16_t)U.r24_lsb2.w;
-  lastCycle();
-  idle();
-  PC.r24_lsb2.w = V.r24_lsb2.w;
-  idleBranch();
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) {
+    U.r24_lsb4.h = fetch(); if(stalled) return;
+    V.r24_lsb2.w = PC.d + (int16_t)U.r24_lsb2.w;
+    lastCycle();
+  }
+  if(next()) { idle(); if(stalled) return; PC.r24_lsb2.w = V.r24_lsb2.w; }
+  if(next()) { idleBranch(); if(stalled) return; }
 }
 
 void WDC65816::JumpShort() {
-  W.r24_lsb4.l = fetch();
-  lastCycle();
-  W.r24_lsb4.h = fetch();
-  PC.r24_lsb2.w = W.r24_lsb2.w;
-  idleJump();
+  if(next()) { W.r24_lsb4.l = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) { W.r24_lsb4.h = fetch(); if(stalled) return; PC.r24_lsb2.w = W.r24_lsb2.w; }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::JumpLong() {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  lastCycle();
-  V.r24_lsb4.b = fetch();
-  PC.d = V.d;
-  idleJump();
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) { V.r24_lsb4.b = fetch(); if(stalled) return; PC.d = V.d; }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::JumpIndirect() {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  W.r24_lsb4.l = read(uint16_t(V.r24_lsb2.w + 0));
-  lastCycle();
-  W.r24_lsb4.h = read(uint16_t(V.r24_lsb2.w + 1));
-  PC.r24_lsb2.w = W.r24_lsb2.w;
-  idleJump();
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = read(uint16_t(V.r24_lsb2.w + 0)); if(stalled) return; lastCycle(); }
+  if(next()) {
+    W.r24_lsb4.h = read(uint16_t(V.r24_lsb2.w + 1)); if(stalled) return;
+    PC.r24_lsb2.w = W.r24_lsb2.w;
+  }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::JumpIndexedIndirect() {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  idle();
-  W.r24_lsb4.l = read(PC.r24_lsb4.b << 16 | uint16_t(V.r24_lsb2.w + X.w + 0));
-  lastCycle();
-  W.r24_lsb4.h = read(PC.r24_lsb4.b << 16 | uint16_t(V.r24_lsb2.w + X.w + 1));
-  PC.r24_lsb2.w = W.r24_lsb2.w;
-  idleJump();
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) {
+    W.r24_lsb4.l = read(PC.r24_lsb4.b << 16 | uint16_t(V.r24_lsb2.w + X.w + 0)); if(stalled) return;
+    lastCycle();
+  }
+  if(next()) {
+    W.r24_lsb4.h = read(PC.r24_lsb4.b << 16 | uint16_t(V.r24_lsb2.w + X.w + 1)); if(stalled) return;
+    PC.r24_lsb2.w = W.r24_lsb2.w;
+  }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::JumpIndirectLong() {
-  U.r24_lsb4.l = fetch();
-  U.r24_lsb4.h = fetch();
-  V.r24_lsb4.l = read(uint16_t(U.r24_lsb2.w + 0));
-  V.r24_lsb4.h = read(uint16_t(U.r24_lsb2.w + 1));
-  lastCycle();
-  V.r24_lsb4.b = read(uint16_t(U.r24_lsb2.w + 2));
-  PC.d = V.d;
-  idleJump();
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { U.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = read(uint16_t(U.r24_lsb2.w + 0)); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = read(uint16_t(U.r24_lsb2.w + 1)); if(stalled) return; lastCycle(); }
+  if(next()) { V.r24_lsb4.b = read(uint16_t(U.r24_lsb2.w + 2)); if(stalled) return; PC.d = V.d; }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::CallShort() {
-  W.r24_lsb4.l = fetch();
-  W.r24_lsb4.h = fetch();
-  idle();
-  PC.r24_lsb2.w--;
-  push(PC.r24_lsb4.h);
-  lastCycle();
-  push(PC.r24_lsb4.l);
-  PC.r24_lsb2.w = W.r24_lsb2.w;
-  idleJump();
+  if(next()) { W.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; PC.r24_lsb2.w--; }
+  if(next()) { push(PC.r24_lsb4.h); if(stalled) return; lastCycle(); }
+  if(next()) { push(PC.r24_lsb4.l); if(stalled) return; PC.r24_lsb2.w = W.r24_lsb2.w; }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::CallLong() {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  pushN(PC.r24_lsb4.b);
-  idle();
-  V.r24_lsb4.b = fetch();
-  PC.r24_lsb2.w--;
-  pushN(PC.r24_lsb4.h);
-  lastCycle();
-  pushN(PC.r24_lsb4.l);
-  PC.d = V.d;
-  if(r.e) S.r16_lsb2.h = 0x01;
-  idleJump();
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { pushN(PC.r24_lsb4.b); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = fetch(); if(stalled) return; PC.r24_lsb2.w--; }
+  if(next()) { pushN(PC.r24_lsb4.h); if(stalled) return; lastCycle(); }
+  if(next()) { pushN(PC.r24_lsb4.l); if(stalled) return; PC.d = V.d; if(r.e) S.r16_lsb2.h = 0x01; }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::CallIndexedIndirect() {
-  V.r24_lsb4.l = fetch();
-  pushN(PC.r24_lsb4.h);
-  pushN(PC.r24_lsb4.l);
-  V.r24_lsb4.h = fetch();
-  idle();
-  W.r24_lsb4.l = read(PC.r24_lsb4.b << 16 | uint16_t(V.r24_lsb2.w + X.w + 0));
-  lastCycle();
-  W.r24_lsb4.h = read(PC.r24_lsb4.b << 16 | uint16_t(V.r24_lsb2.w + X.w + 1));
-  PC.r24_lsb2.w = W.r24_lsb2.w;
-  if(r.e) S.r16_lsb2.h = 0x01;
-  idleJump();
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { pushN(PC.r24_lsb4.h); if(stalled) return; }
+  if(next()) { pushN(PC.r24_lsb4.l); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) {
+    W.r24_lsb4.l = read(PC.r24_lsb4.b << 16 | uint16_t(V.r24_lsb2.w + X.w + 0)); if(stalled) return;
+    lastCycle();
+  }
+  if(next()) {
+    W.r24_lsb4.h = read(PC.r24_lsb4.b << 16 | uint16_t(V.r24_lsb2.w + X.w + 1)); if(stalled) return;
+    PC.r24_lsb2.w = W.r24_lsb2.w;
+    if(r.e) S.r16_lsb2.h = 0x01;
+  }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::ReturnInterrupt() {
-  idle();
-  idle();
-  P = pull();
-  if(r.e) XF = 1, MF = 1;
-  if(XF) X.r16_lsb2.h = 0x00, Y.r16_lsb2.h = 0x00;
-  PC.r24_lsb4.l = pull();
-  if(EF) {
-    lastCycle();
-    PC.r24_lsb4.h = pull();
-  } else {
-    PC.r24_lsb4.h = pull();
-    lastCycle();
-    PC.r24_lsb4.b = pull();
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) {
+    P = pull(); if(stalled) return;
+    if(r.e) XF = 1, MF = 1;
+    if(XF) X.r16_lsb2.h = 0x00, Y.r16_lsb2.h = 0x00;
   }
-  idleJump();
+  if(next()) { PC.r24_lsb4.l = pull(); if(stalled) return; if(EF) lastCycle(); }
+  if(EF) {
+    if(next()) { PC.r24_lsb4.h = pull(); if(stalled) return; }
+  } else {
+    if(next()) { PC.r24_lsb4.h = pull(); if(stalled) return; lastCycle(); }
+    if(next()) { PC.r24_lsb4.b = pull(); if(stalled) return; }
+  }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::ReturnShort() {
-  idle();
-  idle();
-  W.r24_lsb4.l = pull();
-  W.r24_lsb4.h = pull();
-  lastCycle();
-  idle();
-  PC.r24_lsb2.w = W.r24_lsb2.w;
-  PC.r24_lsb2.w++;
-  idleJump();
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = pull(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.h = pull(); if(stalled) return; lastCycle(); }
+  if(next()) { idle(); if(stalled) return; PC.r24_lsb2.w = W.r24_lsb2.w; PC.r24_lsb2.w++; }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::ReturnLong() {
-  idle();
-  idle();
-  V.r24_lsb4.l = pullN();
-  V.r24_lsb4.h = pullN();
-  lastCycle();
-  V.r24_lsb4.b = pullN();
-  PC.d = V.d;
-  PC.r24_lsb2.w++;
-  if(r.e) S.r16_lsb2.h = 0x01;
-  idleJump();
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.l = pullN(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = pullN(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    V.r24_lsb4.b = pullN(); if(stalled) return;
+    PC.d = V.d;
+    PC.r24_lsb2.w++;
+    if(r.e) S.r16_lsb2.h = 0x01;
+  }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 void WDC65816::BitImmediate8() {
-  lastCycle();
-  U.r24_lsb4.l = fetch();
-  ZF = (U.r24_lsb4.l & A.r16_lsb2.l) == 0;
+  if(next()) lastCycle();
+  if(next()) {
+    U.r24_lsb4.l = fetch(); if(stalled) return;
+    ZF = (U.r24_lsb4.l & A.r16_lsb2.l) == 0;
+  }
 }
 
 void WDC65816::BitImmediate16() {
-  U.r24_lsb4.l = fetch();
-  lastCycle();
-  U.r24_lsb4.h = fetch();
-  ZF = (U.r24_lsb2.w & A.w) == 0;
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) { U.r24_lsb4.h = fetch(); if(stalled) return; ZF = (U.r24_lsb2.w & A.w) == 0; }
 }
 
 void WDC65816::NoOperation() {
-  lastCycle();
-  idleIRQ();
+  if(next()) lastCycle();
+  if(next()) { idleIRQ(); if(stalled) return; }
 }
 
 void WDC65816::Prefix() {
-  lastCycle();
-  fetch();
+  if(next()) lastCycle();
+  if(next()) { fetch(); if(stalled) return; }
 }
 
 void WDC65816::ExchangeBA() {
-  idle();
-  lastCycle();
-  idle();
-  A.w = A.w >> 8 | A.w << 8;
-  ZF = A.r16_lsb2.l == 0;
-  NF = A.r16_lsb2.l & 0x80;
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    idle(); if(stalled) return;
+    A.w = A.w >> 8 | A.w << 8;
+    ZF = A.r16_lsb2.l == 0;
+    NF = A.r16_lsb2.l & 0x80;
+  }
 }
 
 void WDC65816::BlockMove8(int adjust) {
-  U.r24_lsb4.b = fetch();
-  V.r24_lsb4.b = fetch();
-  B = U.r24_lsb4.b;
-  W.r24_lsb4.l = read(V.r24_lsb4.b << 16 | X.w);
-  write(U.r24_lsb4.b << 16 | Y.w, W.r24_lsb4.l);
-  idle();
-  X.r16_lsb2.l += adjust;
-  Y.r16_lsb2.l += adjust;
-  lastCycle();
-  idle();
-  if(A.w--) PC.r24_lsb2.w -= 3;
+  if(next()) { U.r24_lsb4.b = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = fetch(); if(stalled) return; B = U.r24_lsb4.b; }
+  if(next()) { W.r24_lsb4.l = read(V.r24_lsb4.b << 16 | X.w); if(stalled) return; }
+  if(next()) { write(U.r24_lsb4.b << 16 | Y.w, W.r24_lsb4.l); if(stalled) return; }
+  if(next()) {
+    idle(); if(stalled) return;
+    X.r16_lsb2.l += adjust;
+    Y.r16_lsb2.l += adjust;
+    lastCycle();
+  }
+  if(next()) { idle(); if(stalled) return; if(A.w--) PC.r24_lsb2.w -= 3; }
 }
 
 void WDC65816::BlockMove16(int adjust) {
-  U.r24_lsb4.b = fetch();
-  V.r24_lsb4.b = fetch();
-  B = U.r24_lsb4.b;
-  W.r24_lsb4.l = read(V.r24_lsb4.b << 16 | X.w);
-  write(U.r24_lsb4.b << 16 | Y.w, W.r24_lsb4.l);
-  idle();
-  X.w += adjust;
-  Y.w += adjust;
-  lastCycle();
-  idle();
-  if(A.w--) PC.r24_lsb2.w -= 3;
+  if(next()) { U.r24_lsb4.b = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.b = fetch(); if(stalled) return; B = U.r24_lsb4.b; }
+  if(next()) { W.r24_lsb4.l = read(V.r24_lsb4.b << 16 | X.w); if(stalled) return; }
+  if(next()) { write(U.r24_lsb4.b << 16 | Y.w, W.r24_lsb4.l); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; X.w += adjust; Y.w += adjust; lastCycle(); }
+  if(next()) { idle(); if(stalled) return; if(A.w--) PC.r24_lsb2.w -= 3; }
 }
 
 void WDC65816::Interrupt(r16 vector) {
-  fetch();
-  if(!r.e) push(PC.r24_lsb4.b);
-  push(PC.r24_lsb4.h);
-  push(PC.r24_lsb4.l);
-  push(P);
-  IF = 1;
-  DF = 0;
-  PC.r24_lsb4.l = read(vector.w + 0);
-  lastCycle();
-  PC.r24_lsb4.h = read(vector.w + 1);
-  PC.r24_lsb4.b = 0x00;
+  if(next()) { fetch(); if(stalled) return; }
+  if(!r.e && next()) { push(PC.r24_lsb4.b); if(stalled) return; }
+  if(next()) { push(PC.r24_lsb4.h); if(stalled) return; }
+  if(next()) { push(PC.r24_lsb4.l); if(stalled) return; }
+  if(next()) { push(P); if(stalled) return; IF = 1; DF = 0; }
+  if(next()) { PC.r24_lsb4.l = read(vector.w + 0); if(stalled) return; lastCycle(); }
+  if(next()) { PC.r24_lsb4.h = read(vector.w + 1); if(stalled) return; PC.r24_lsb4.b = 0x00; }
 }
 
+//in.pending: the idle cycle of a pass stalled; that pass carries on
 void WDC65816::instructionStop() {
-  r.stp = true;
-  while(r.stp && !synchronizing()) {
-    lastCycle();
-    idle();
+  if(next()) r.stp = true;
+  if(next()) {
+    while(in.pending || (r.stp && !synchronizing())) {
+      if(!in.pending) lastCycle();
+      in.pending = true;
+      idle(); if(stalled) return;
+      in.pending = false;
+    }
   }
 }
 
 void WDC65816::instructionWait() {
-  r.wai = true;
-  while(r.wai && !synchronizing()) {
-    lastCycle();
-    idle();
+  if(next()) r.wai = true;
+  if(next()) {
+    while(in.pending || (r.wai && !synchronizing())) {
+      if(!in.pending) lastCycle();
+      in.pending = true;
+      idle(); if(stalled) return;
+      in.pending = false;
+    }
   }
-  idle();
+  if(next()) { idle(); if(stalled) return; }
 }
 
 void WDC65816::ExchangeCE() {
-  lastCycle();
-  idleIRQ();
-  std::swap(CF, EF);
-  if(EF) {
-    XF = 1;
-    MF = 1;
-    X.r16_lsb2.h = 0x00;
-    Y.r16_lsb2.h = 0x00;
-    S.r16_lsb2.h = 0x01;
+  if(next()) lastCycle();
+  if(next()) {
+    idleIRQ(); if(stalled) return;
+    std::swap(CF, EF);
+    if(EF) {
+      XF = 1;
+      MF = 1;
+      X.r16_lsb2.h = 0x00;
+      Y.r16_lsb2.h = 0x00;
+      S.r16_lsb2.h = 0x01;
+    }
   }
 }
 
 void WDC65816::SetFlag(bool& flag) {
-  lastCycle();
-  idleIRQ();
-  flag = 1;
+  if(next()) lastCycle();
+  if(next()) { idleIRQ(); if(stalled) return; flag = 1; }
 }
 
 void WDC65816::ClearFlag(bool& flag) {
-  lastCycle();
-  idleIRQ();
-  flag = 0;
+  if(next()) lastCycle();
+  if(next()) { idleIRQ(); if(stalled) return; flag = 0; }
 }
 
 void WDC65816::ResetP() {
-  W.r24_lsb4.l = fetch();
-  lastCycle();
-  idle();
-  P = P & ~W.r24_lsb4.l;
-  if(r.e) XF = 1, MF = 1;
-  if(XF) X.r16_lsb2.h = 0x00, Y.r16_lsb2.h = 0x00;
+  if(next()) { W.r24_lsb4.l = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    idle(); if(stalled) return;
+    P = P & ~W.r24_lsb4.l;
+    if(r.e) XF = 1, MF = 1;
+    if(XF) X.r16_lsb2.h = 0x00, Y.r16_lsb2.h = 0x00;
+  }
 }
 
 void WDC65816::SetP() {
-  W.r24_lsb4.l = fetch();
-  lastCycle();
-  idle();
-  P = P | W.r24_lsb4.l;
-  if(r.e) XF = 1, MF = 1;
-  if(XF) X.r16_lsb2.h = 0x00, Y.r16_lsb2.h = 0x00;
+  if(next()) { W.r24_lsb4.l = fetch(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    idle(); if(stalled) return;
+    P = P | W.r24_lsb4.l;
+    if(r.e) XF = 1, MF = 1;
+    if(XF) X.r16_lsb2.h = 0x00, Y.r16_lsb2.h = 0x00;
+  }
 }
 
 void WDC65816::Transfer8(r16 F, r16& T) {
-  lastCycle();
-  idleIRQ();
-  T.r16_lsb2.l = F.r16_lsb2.l;
-  ZF = T.r16_lsb2.l == 0;
-  NF = T.r16_lsb2.l & 0x80;
+  if(next()) lastCycle();
+  if(next()) {
+    idleIRQ(); if(stalled) return;
+    T.r16_lsb2.l = F.r16_lsb2.l;
+    ZF = T.r16_lsb2.l == 0;
+    NF = T.r16_lsb2.l & 0x80;
+  }
 }
 
 void WDC65816::Transfer16(r16 F, r16& T) {
-  lastCycle();
-  idleIRQ();
-  T.w = F.w;
-  ZF = T.w == 0;
-  NF = T.w & 0x8000;
+  if(next()) lastCycle();
+  if(next()) { idleIRQ(); if(stalled) return; T.w = F.w; ZF = T.w == 0; NF = T.w & 0x8000; }
 }
 
 void WDC65816::TransferCS() {
-  lastCycle();
-  idleIRQ();
-  S.w = A.w;
-  if(r.e) S.r16_lsb2.h = 0x01;
+  if(next()) lastCycle();
+  if(next()) { idleIRQ(); if(stalled) return; S.w = A.w; if(r.e) S.r16_lsb2.h = 0x01; }
 }
 
 void WDC65816::TransferSX8() {
-  lastCycle();
-  idleIRQ();
-  X.r16_lsb2.l = S.r16_lsb2.l;
-  ZF = X.r16_lsb2.l == 0;
-  NF = X.r16_lsb2.l & 0x80;
+  if(next()) lastCycle();
+  if(next()) {
+    idleIRQ(); if(stalled) return;
+    X.r16_lsb2.l = S.r16_lsb2.l;
+    ZF = X.r16_lsb2.l == 0;
+    NF = X.r16_lsb2.l & 0x80;
+  }
 }
 
 void WDC65816::TransferSX16() {
-  lastCycle();
-  idleIRQ();
-  X.w = S.w;
-  ZF = X.w == 0;
-  NF = X.w & 0x8000;
+  if(next()) lastCycle();
+  if(next()) { idleIRQ(); if(stalled) return; X.w = S.w; ZF = X.w == 0; NF = X.w & 0x8000; }
 }
 
 void WDC65816::TransferXS() {
-  lastCycle();
-  idleIRQ();
-  if(r.e) S.r16_lsb2.l = X.r16_lsb2.l;
-  if(!r.e) S.w = X.w;
+  if(next()) lastCycle();
+  if(next()) {
+    idleIRQ(); if(stalled) return;
+    if(r.e) S.r16_lsb2.l = X.r16_lsb2.l;
+    if(!r.e) S.w = X.w;
+  }
 }
 
 void WDC65816::Push8(r16 F) {
-  idle();
-  lastCycle();
-  push(F.r16_lsb2.l);
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) { push(F.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::Push16(r16 F) {
-  idle();
-  push(F.r16_lsb2.h);
-  lastCycle();
-  push(F.r16_lsb2.l);
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { push(F.r16_lsb2.h); if(stalled) return; lastCycle(); }
+  if(next()) { push(F.r16_lsb2.l); if(stalled) return; }
 }
 
 void WDC65816::PushD() {
-  idle();
-  pushN(D.r16_lsb2.h);
-  lastCycle();
-  pushN(D.r16_lsb2.l);
-  if(r.e) S.r16_lsb2.h = 0x01;
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { pushN(D.r16_lsb2.h); if(stalled) return; lastCycle(); }
+  if(next()) { pushN(D.r16_lsb2.l); if(stalled) return; if(r.e) S.r16_lsb2.h = 0x01; }
 }
 
 void WDC65816::Pull8(r16& T) {
-  idle();
-  idle();
-  lastCycle();
-  T.r16_lsb2.l = pull();
-  ZF = T.r16_lsb2.l == 0;
-  NF = T.r16_lsb2.l & 0x80;
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    T.r16_lsb2.l = pull(); if(stalled) return;
+    ZF = T.r16_lsb2.l == 0;
+    NF = T.r16_lsb2.l & 0x80;
+  }
 }
 
 void WDC65816::Pull16(r16& T) {
-  idle();
-  idle();
-  T.r16_lsb2.l = pull();
-  lastCycle();
-  T.r16_lsb2.h = pull();
-  ZF = T.w == 0;
-  NF = T.w & 0x8000;
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { T.r16_lsb2.l = pull(); if(stalled) return; lastCycle(); }
+  if(next()) { T.r16_lsb2.h = pull(); if(stalled) return; ZF = T.w == 0; NF = T.w & 0x8000; }
 }
 
 void WDC65816::PullD() {
-  idle();
-  idle();
-  D.r16_lsb2.l = pullN();
-  lastCycle();
-  D.r16_lsb2.h = pullN();
-  ZF = D.w == 0;
-  NF = D.w & 0x8000;
-  if(r.e) S.r16_lsb2.h = 0x01;
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { D.r16_lsb2.l = pullN(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    D.r16_lsb2.h = pullN(); if(stalled) return;
+    ZF = D.w == 0;
+    NF = D.w & 0x8000;
+    if(r.e) S.r16_lsb2.h = 0x01;
+  }
 }
 
 void WDC65816::PullB() {
-  idle();
-  idle();
-  lastCycle();
-  B = pullN();
-  ZF = B == 0;
-  NF = B & 0x80;
-  if(r.e) S.r16_lsb2.h = 0x01;
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    B = pullN(); if(stalled) return;
+    ZF = B == 0;
+    NF = B & 0x80;
+    if(r.e) S.r16_lsb2.h = 0x01;
+  }
 }
 
 void WDC65816::PullP() {
-  idle();
-  idle();
-  lastCycle();
-  P = pull();
-  if(r.e) XF = 1, MF = 1;
-  if(XF) X.r16_lsb2.h = 0x00, Y.r16_lsb2.h = 0x00;
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; lastCycle(); }
+  if(next()) {
+    P = pull(); if(stalled) return;
+    if(r.e) XF = 1, MF = 1;
+    if(XF) X.r16_lsb2.h = 0x00, Y.r16_lsb2.h = 0x00;
+  }
 }
 
 void WDC65816::PushEffectiveAddress() {
-  W.r24_lsb4.l = fetch();
-  W.r24_lsb4.h = fetch();
-  pushN(W.r24_lsb4.h);
-  lastCycle();
-  pushN(W.r24_lsb4.l);
-  if(r.e) S.r16_lsb2.h = 0x01;
+  if(next()) { W.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { pushN(W.r24_lsb4.h); if(stalled) return; lastCycle(); }
+  if(next()) { pushN(W.r24_lsb4.l); if(stalled) return; if(r.e) S.r16_lsb2.h = 0x01; }
 }
 
 void WDC65816::PushEffectiveIndirectAddress() {
-  U.r24_lsb4.l = fetch();
-  idle2();
-  W.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0);
-  W.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1);
-  pushN(W.r24_lsb4.h);
-  lastCycle();
-  pushN(W.r24_lsb4.l);
-  if(r.e) S.r16_lsb2.h = 0x01;
+  if(next()) { U.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { idle2(); if(stalled) return; }
+  if(next()) { W.r24_lsb4.l = readDirectN(U.r24_lsb4.l + 0); if(stalled) return; }
+  if(next()) { W.r24_lsb4.h = readDirectN(U.r24_lsb4.l + 1); if(stalled) return; }
+  if(next()) { pushN(W.r24_lsb4.h); if(stalled) return; lastCycle(); }
+  if(next()) { pushN(W.r24_lsb4.l); if(stalled) return; if(r.e) S.r16_lsb2.h = 0x01; }
 }
 
 void WDC65816::PushEffectiveRelativeAddress() {
-  V.r24_lsb4.l = fetch();
-  V.r24_lsb4.h = fetch();
-  idle();
-  W.r24_lsb2.w = PC.d + (int16_t)V.r24_lsb2.w;
-  pushN(W.r24_lsb4.h);
-  lastCycle();
-  pushN(W.r24_lsb4.l);
-  if(r.e) S.r16_lsb2.h = 0x01;
+  if(next()) { V.r24_lsb4.l = fetch(); if(stalled) return; }
+  if(next()) { V.r24_lsb4.h = fetch(); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; W.r24_lsb2.w = PC.d + (int16_t)V.r24_lsb2.w; }
+  if(next()) { pushN(W.r24_lsb4.h); if(stalled) return; lastCycle(); }
+  if(next()) { pushN(W.r24_lsb4.l); if(stalled) return; if(r.e) S.r16_lsb2.h = 0x01; }
 }
 
 void WDC65816::interrupt() {
-  read(PC.d);
-  idle();
-  if(!r.e) push(PC.r24_lsb4.b);
-  push(PC.r24_lsb4.h);
-  push(PC.r24_lsb4.l);
-  push(EF ? P & ~0x10 : P);
-  IF = 1;
-  DF = 0;
-  PC.r24_lsb4.l = read(r.vector + 0);
-  lastCycle();
-  PC.r24_lsb4.h = read(r.vector + 1);
-  PC.r24_lsb4.b = 0x00;
-  idleJump();
+  if(next()) { read(PC.d); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(!r.e && next()) { push(PC.r24_lsb4.b); if(stalled) return; }
+  if(next()) { push(PC.r24_lsb4.h); if(stalled) return; }
+  if(next()) { push(PC.r24_lsb4.l); if(stalled) return; }
+  if(next()) { push(EF ? P & ~0x10 : P); if(stalled) return; IF = 1; DF = 0; }
+  if(next()) { PC.r24_lsb4.l = read(r.vector + 0); if(stalled) return; lastCycle(); }
+  if(next()) { PC.r24_lsb4.h = read(r.vector + 1); if(stalled) return; PC.r24_lsb4.b = 0x00; }
+  if(next()) { idleJump(); if(stalled) return; }
 }
 
 //both the accumulator and index registers can independently be in either 8-bit or 16-bit mode.
 //controlled via the M/X flags, this changes the execution details of various instructions.
 void WDC65816::instruction() {
-  switch(fetch()) {
+  if(next()) { in.opcode = fetch(); if(stalled) return; }
+  switch(in.opcode) {
     //emulation mode lacks BRK vector; uses IRQ vector instead
     case 0x00: return Interrupt(EF ? (r16)0xfffe : (r16)0xffe6);
     case 0x01: return MF ? IndexedIndirectRead8(&WDC65816::algorithmORA8) : IndexedIndirectRead16(&WDC65816::algorithmORA16);
@@ -1786,6 +1712,10 @@ void WDC65816::power() {
   r.mdr = 0x00;
 
   r.vector = 0xfffc;  //reset vector address
+
+  in = {};
+  stalled = false;
+  resuming = false;
 }
 
 void WDC65816::serialize(serializer& s) {
@@ -1820,6 +1750,13 @@ void WDC65816::serialize(serializer& s) {
   s.integer(r.u.d);
   s.integer(r.v.d);
   s.integer(r.w.d);
+
+  if(s.version >= 0x00020104) {
+    s.integer(in.step);
+    s.integer(in.opcode);
+    s.boolean(in.pending);
+    s.boolean(resuming);
+  }
 }
 
 }
