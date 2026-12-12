@@ -41,6 +41,7 @@ void Scheduler::resume(cothread_t thread) {
 }
 
 void Thread::create(void (*entrypoint)(), unsigned frequency_) {
+  run = nullptr;
   if(!thread) {
     thread = co_create(Thread::Size, entrypoint);
   } else {
@@ -50,9 +51,17 @@ void Thread::create(void (*entrypoint)(), unsigned frequency_) {
   clock = 0;
 }
 
+void Thread::attach(void (*run_)(), unsigned frequency_) {
+  destroy();
+  run = run_;
+  frequency = frequency_;
+  clock = 0;
+}
+
 void Thread::destroy() {
   if(thread) co_delete(thread);
   thread = nullptr;
+  run = nullptr;
 }
 
 bool Thread::active() const {

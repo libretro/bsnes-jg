@@ -52,15 +52,8 @@ void NECDSP::serialize(serializer& s) {
 
 NECDSP necdsp;
 
-void NECDSP::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    necdsp.main();
-  }
+static void Run() {
+  necdsp.main();
 }
 
 void NECDSP::unload() {
@@ -70,7 +63,6 @@ void NECDSP::unload() {
 void NECDSP::main() {
   exec();
   step(1);
-  synchronizeCPU();
 }
 
 void NECDSP::step(unsigned clocks) {
@@ -107,7 +99,7 @@ void NECDSP::writeRAM(unsigned addr, uint8_t data) {
 
 void NECDSP::power() {
   uPD96050::power();
-  create(Enter, Frequency);
+  attach(Run, Frequency);
 }
 
 }

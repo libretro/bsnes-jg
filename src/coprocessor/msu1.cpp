@@ -60,15 +60,8 @@ void MSU1::serialize(serializer& s) {
   audioOpen();
 }
 
-void MSU1::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    msu1.main();
-  }
+static void Run() {
+  msu1.main();
 }
 
 void MSU1::main() {
@@ -104,7 +97,6 @@ void MSU1::main() {
 
   if(!system.runAhead) stream->sample(left, right);
   step(1);
-  synchronizeCPU();
 }
 
 void MSU1::step(unsigned clocks) {
@@ -116,7 +108,7 @@ void MSU1::unload() {
 }
 
 void MSU1::power() {
-  create(Enter, 44100);
+  attach(Run, 44100);
   stream = audio.createStream(frequency);
 
   io.dataSeekOffset = 0;

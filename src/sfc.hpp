@@ -53,12 +53,14 @@ struct Thread {
   enum : unsigned { Size = 4_KiB * sizeof(void*) };
 
   void create(void (*entrypoint)(), unsigned);
+  void attach(void (*run)(), unsigned);
   void destroy();
   bool active() const;
   void serialize(serializer&);
   void serializeStack(serializer&);
 
   cothread_t thread = nullptr;
+  void (*run)() = nullptr;  //stackless: one unit of work per call, no yields
   uint32_t frequency = 0;
   int64_t clock = 0;
 };

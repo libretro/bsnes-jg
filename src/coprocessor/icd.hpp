@@ -32,7 +32,6 @@ struct ICD : Thread {
   void setOpenFileCallback(void*, bool (*)(void*, std::string, std::vector<uint8_t>&));
   void setWriteCallback(void*, void (*)(void*, std::string, const uint8_t*, unsigned));
 
-  void synchronizeCPU();
   void main();
   void step(unsigned);
   unsigned clockFrequency() const;

@@ -23,7 +23,6 @@
 namespace SuperFamicom {
 
 struct SharpRTC : Thread {
-  void synchronizeCPU();
   void main();
   void step(unsigned);
 

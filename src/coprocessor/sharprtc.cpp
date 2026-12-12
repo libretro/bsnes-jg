@@ -199,22 +199,14 @@ void SharpRTC::serialize(serializer& s) {
 
 SharpRTC sharprtc;
 
-void SharpRTC::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    sharprtc.main();
-  }
+static void Run() {
+  sharprtc.main();
 }
 
 void SharpRTC::main() {
   tickSecond();
 
   step(1);
-  synchronizeCPU();
 }
 
 void SharpRTC::step(unsigned clocks) {
@@ -236,7 +228,7 @@ void SharpRTC::unload() {
 }
 
 void SharpRTC::power() {
-  create(Enter, 1);
+  attach(Run, 1);
 
   state = State::Read;
   index = -1;

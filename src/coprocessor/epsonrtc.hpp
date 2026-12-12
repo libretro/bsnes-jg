@@ -25,7 +25,6 @@ namespace SuperFamicom {
 //Epson RTC-4513 Real-Time Clock
 
 struct EpsonRTC : Thread {
-  void synchronizeCPU();
   void main();
   void step(unsigned);
 

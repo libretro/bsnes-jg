@@ -358,15 +358,8 @@ namespace SameBoy {
   }
 }
 
-void ICD::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    icd.main();
-  }
+static void Run() {
+  icd.main();
 }
 
 void ICD::main() {
@@ -378,7 +371,6 @@ void ICD::main() {
     apuWrite(0, 0);
     step(128);
   }
-  synchronizeCPU();
 }
 
 void ICD::step(unsigned clocks) {
@@ -458,7 +450,7 @@ void ICD::unload() {
 
 void ICD::power(bool reset) {
   unsigned freq = clockFrequency() / 5;
-  create(Enter, freq);
+  attach(Run, freq);
   if(!reset) stream = audio.createStream(freq / 128);
 
   for(Packet& p : this->packet) p = {};

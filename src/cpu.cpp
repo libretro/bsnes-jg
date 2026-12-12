@@ -1124,7 +1124,12 @@ void CPU::synchronizePPU() {
 
 void CPU::synchronizeCoprocessors() {
   for(Thread* coprocessor : coprocessors) {
-    if(coprocessor->clock < 0) scheduler.resume(coprocessor->thread);
+    if(coprocessor->run) {
+      while(coprocessor->clock < 0) coprocessor->run();
+    }
+    else if(coprocessor->clock < 0) {
+      scheduler.resume(coprocessor->thread);
+    }
   }
 }
 
