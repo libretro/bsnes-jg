@@ -56,8 +56,10 @@ void MSU1::serialize(serializer& s) {
   s.boolean(io.audioBusy);
   s.boolean(io.dataBusy);
 
-  dataOpen();
-  audioOpen();
+  if(s.mode() == serializer::Load) {
+    dataOpen();
+    audioOpen();
+  }
 }
 
 static void Run() {
@@ -136,7 +138,9 @@ void MSU1::power() {
 void MSU1::dataOpen() {
   if (!openMsuCallback(udata, "msu1/data.rom", &dataFile)) {
     logger.log(Logger::DBG, "Failed to open msu1/data.rom");
+    return;
   }
+  dataFile->seekg(io.dataReadOffset, std::ios::beg);
 }
 
 void MSU1::audioOpen() {
