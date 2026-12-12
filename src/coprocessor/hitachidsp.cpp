@@ -35,7 +35,7 @@ bool HitachiDSP::isRAM(unsigned address) {
 
 uint8_t HitachiDSP::read(unsigned address) {
   unsigned addr = address;
-  if(addressROM(addr)) return readROM(addr);
+  if(addressROM(addr)) return rom.read(bus.mirror(addr, rom.size()), 0);
 
   addr = address;
   if(addressRAM(addr)) return readRAM(addr);
@@ -80,8 +80,9 @@ bool HitachiDSP::addressROM(unsigned& address) const {
   return false;
 }
 
+//the DSP reads ROM directly (see read())
 uint8_t HitachiDSP::readROM(unsigned address, uint8_t data) {
-  if(hitachidsp.active() || !busy()) {
+  if(!busy()) {
     address = bus.mirror(address, rom.size());
   //if(Roms == 2 && mmio.r1f52 == 1 && address >= (nall::round(rom.size()) >> 1)) return 0x00;
     return rom.read(address, data);
@@ -333,25 +334,27 @@ std::vector<uint8_t> HitachiDSP::firmware() const {
 void HitachiDSP::serialize(serializer& s) {
   HG51B::serialize(s);
   Thread::serialize(s);
+  if(s.version >= 0x00020104) s.boolean(stepped);
 }
 
 HitachiDSP hitachidsp;
 
-void HitachiDSP::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
+static void Run() {
+  hitachidsp.main();
 }
 
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    hitachidsp.main();
-  }
-}
-
+//a step stalls once it leaves the DSP level with the CPU
 void HitachiDSP::step(unsigned clocks) {
+  if(stepped) {
+    stepped = false;
+    return;
+  }
   HG51B::step(clocks);
   clock += clocks * (uint64_t)cpu.frequency;
-  synchronizeCPU();
+  if(clock >= 0) {
+    stepped = true;
+    stalled = true;
+  }
 }
 
 void HitachiDSP::halt() {
@@ -367,7 +370,8 @@ void HitachiDSP::unload() {
 
 void HitachiDSP::power() {
   HG51B::power();
-  create(Enter, Frequency);
+  attach(Run, Frequency);
+  stepped = false;
 }
 
 }

@@ -194,6 +194,38 @@ protected:
 
   uint32_t stack[8];
   std::function<void ()> instructionTable[65536];
+
+  //anything that steps can stop there when the DSP has caught up with the
+  //CPU: stalled is set and everything returns. run again, each part carries
+  //on from where it was; an instruction skips the parts it had finished
+  struct Task { enum : unsigned { Next, Lock, Suspend, Cache, DMA, Halt, Execute }; };
+  uint8_t task;
+
+  struct Temporaries {
+    uint16_t opcode;
+    uint8_t step;   //parts the instruction finished before it stalled
+    uint8_t mode;   //a condition, as it began
+    uint8_t data;
+    uint8_t calls;  //parts reached by the current run
+  } in;
+  bool stalled;
+  bool advancing;   //advance() has moved to the next page, which is loading
+
+  struct CacheFill {
+    bool active;
+    uint16_t offset;
+    uint32_t address;
+  } fill;
+
+  struct DMAState {
+    uint8_t phase;  //0: next byte, 1: reading, 2: writing
+    uint8_t data;
+    uint16_t offset;
+    uint32_t source;
+    uint32_t target;
+  } transfer;
+
+  inline bool next() { return in.calls++ >= in.step; }
 };
 
 }

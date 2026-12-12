@@ -1026,18 +1026,24 @@ void HG51B::instructionINC(uint32_t& reg) {
 }
 
 void HG51B::instructionJMP(uint8_t data, uint8_t far, const uint8_t& take) {
-  if(!take) return;
-  if(far) r.pb = r.p;
-  r.pc = data;
-  step(2);
+  if(next()) {
+    in.mode = take;
+    if(!take) return;
+    if(far) r.pb = r.p;
+    r.pc = data;
+  }
+  if(in.mode && next()) { step(2); if(stalled) return; }
 }
 
 void HG51B::instructionJSR(uint8_t data, uint8_t far, const uint8_t& take) {
-  if(!take) return;
-  push();
-  if(far) r.pb = r.p;
-  r.pc = data;
-  step(2);
+  if(next()) {
+    in.mode = take;
+    if(!take) return;
+    push();
+    if(far) r.pb = r.p;
+    r.pc = data;
+  }
+  if(in.mode && next()) { step(2); if(stalled) return; }
 }
 
 void HG51B::instructionLDr(uint32_t& out, uint8_t reg) {
@@ -1118,14 +1124,15 @@ void HG51B::instructionROR(uint8_t imm) {
 }
 
 void HG51B::instructionRTS() {
-  pull();
-  step(2);
+  if(next()) pull();
+  if(next()) { step(2); if(stalled) return; }
 }
 
 void HG51B::instructionSKIP(uint8_t take, const uint8_t& flag) {
-  if(flag != take) return;
-  advance();
-  step(1);
+  if(next()) in.mode = flag == take;
+  if(!in.mode) return;
+  if(next()) { advance(); if(stalled) return; }
+  if(next()) { step(1); if(stalled) return; }
 }
 
 void HG51B::instructionSHLr(uint8_t reg) {
@@ -1144,8 +1151,8 @@ void HG51B::instructionSHR(uint8_t imm) {
   r.a = algorithmSHR(r.a, imm);
 }
 
-void HG51B::instructionSTr(uint8_t reg, uint32_t& in) {
-  writeRegister(reg, in);
+void HG51B::instructionSTr(uint8_t reg, uint32_t& data) {
+  writeRegister(reg, data);
 }
 
 void HG51B::instructionSUBr(uint8_t reg, uint8_t shift) {
@@ -1177,8 +1184,11 @@ void HG51B::instructionSXW() {
 }
 
 void HG51B::instructionWAIT() {
-  if(!io.bus.enable) return;
-  return step(io.bus.pending);
+  if(next()) {
+    in.mode = io.bus.enable;
+    in.data = io.bus.pending;
+  }
+  if(in.mode && next()) { step(in.data); if(stalled) return; }
 }
 
 void HG51B::instructionWRRAM(uint8_t byte, uint32_t& a) {
@@ -1265,6 +1275,23 @@ void HG51B::serialize(serializer& s) {
   s.integer(io.bus.address);
 
   s.array(stack);
+
+  if(s.version >= 0x00020104) {
+    s.integer(task);
+    s.integer(in.opcode);
+    s.integer(in.step);
+    s.integer(in.mode);
+    s.integer(in.data);
+    s.boolean(advancing);
+    s.boolean(fill.active);
+    s.integer(fill.offset);
+    s.integer(fill.address);
+    s.integer(transfer.phase);
+    s.integer(transfer.data);
+    s.integer(transfer.offset);
+    s.integer(transfer.source);
+    s.integer(transfer.target);
+  }
 }
 
 void HG51B::lock() {
@@ -1282,13 +1309,33 @@ unsigned HG51B::wait(uint32_t address) {
   return 0;
 }
 
+//runs the next task, or carries on with the one that stalled
 void HG51B::main() {
-  if(io.lock) return step(1);
-  if(io.suspend.enable) return suspend();
-  if(io.cache.enable) return cache(), void();
-  if(io.dma.enable) return dma();
-  if(io.halt) return step(1);
-  return execute();
+  stalled = false;
+  do {
+    if(task == Task::Next) {
+      if(io.lock) task = Task::Lock;
+      else if(io.suspend.enable) task = Task::Suspend, in.data = io.suspend.duration;
+      else if(io.cache.enable) task = Task::Cache;
+      else if(io.dma.enable) task = Task::DMA;
+      else if(io.halt) task = Task::Halt;
+      else task = Task::Execute, in.step = 0;
+    }
+
+    switch(task) {
+    case Task::Lock: step(1); break;
+    case Task::Suspend: suspend(); break;
+    case Task::Cache: cache(); break;
+    case Task::DMA: dma(); break;
+    case Task::Halt: step(1); break;
+    case Task::Execute:
+      in.calls = 0;
+      execute();
+      if(stalled) in.step = in.calls - 1;
+      break;
+    }
+    if(!stalled) task = Task::Next;
+  } while(!stalled);
 }
 
 void HG51B::step(unsigned clocks) {
@@ -1305,71 +1352,100 @@ void HG51B::step(unsigned clocks) {
 }
 
 void HG51B::execute() {
-  if(!cache()) return halt();
-  uint16_t opcode = programRAM[io.cache.page][r.pc];
-  advance();
-  step(1);
-  instructionTable[opcode]();
+  if(next()) {
+    bool loaded = cache(); if(stalled) return;
+    if(!loaded) return halt();
+  }
+  if(next()) in.opcode = programRAM[io.cache.page][r.pc];
+  if(next()) { advance(); if(stalled) return; }
+  if(next()) { step(1); if(stalled) return; }
+  instructionTable[in.opcode]();
 }
 
 void HG51B::advance() {
-  if(++r.pc == 0) {
+  if(!advancing) {
+    if(++r.pc != 0) return;
     if(io.cache.page == 1) return halt();
     io.cache.page = 1;
     if(io.cache.lock[io.cache.page]) return halt();
     r.pb = r.p;
-    if(!cache()) return halt();
+    advancing = true;
   }
+  bool loaded = cache(); if(stalled) return;
+  advancing = false;
+  if(!loaded) halt();
 }
 
+//in.data is the duration, as the task began
 void HG51B::suspend() {
-  if(!io.suspend.duration) return step(1);  //indefinite
-  step(io.suspend.duration);
+  if(!in.data) return step(1);  //indefinite
+  step(in.data); if(stalled) return;
   io.suspend.duration = 0;
   io.suspend.enable = 0;
 }
 
 bool HG51B::cache() {
-  uint32_t address = (io.cache.base + r.pb * 512) & 0xffffff;
+  if(!fill.active) {
+    uint32_t address = (io.cache.base + r.pb * 512) & 0xffffff;
 
-  if(io.cache.preload == 0) {
-    //try to use the current page ...
-    if(io.cache.address[io.cache.page] == address) return io.cache.enable = 0, true;
-    //if it's not valid, try to use the other page ...
-    io.cache.page ^= 1;
-    if(io.cache.address[io.cache.page] == address) return io.cache.enable = 0, true;
-    //if it's not valid, try to load into the other page ...
-    if(io.cache.lock[io.cache.page]) io.cache.page ^= 1;
-    //if it's locked, try to load into the first page ...
-    if(io.cache.lock[io.cache.page]) return io.cache.enable = 0, false;
-  }
-  io.cache.preload = 0;
+    if(io.cache.preload == 0) {
+      //try to use the current page ...
+      if(io.cache.address[io.cache.page] == address) return io.cache.enable = 0, true;
+      //if it's not valid, try to use the other page ...
+      io.cache.page ^= 1;
+      if(io.cache.address[io.cache.page] == address) return io.cache.enable = 0, true;
+      //if it's not valid, try to load into the other page ...
+      if(io.cache.lock[io.cache.page]) io.cache.page ^= 1;
+      //if it's locked, try to load into the first page ...
+      if(io.cache.lock[io.cache.page]) return io.cache.enable = 0, false;
+    }
+    io.cache.preload = 0;
 
-  io.cache.address[io.cache.page] = address;
-  for(unsigned offset = 0; offset < 256; ++offset) {
-    step(wait(address));
-    programRAM[io.cache.page][offset]  = read(address++);
-    step(wait(address));
-    programRAM[io.cache.page][offset] |= read(address++) << 8;
+    io.cache.address[io.cache.page] = address;
+    fill.active = true;
+    fill.offset = 0;
+    fill.address = address;
   }
+
+  //256 words, low byte first
+  while(fill.offset < 512) {
+    step(wait(fill.address)); if(stalled) return false;
+    uint16_t& word = programRAM[io.cache.page][fill.offset >> 1];
+    if(fill.offset & 1) word |= read(fill.address++) << 8;
+    else word = read(fill.address++);
+    ++fill.offset;
+  }
+  fill.active = false;
   return io.cache.enable = 0, true;
 }
 
 void HG51B::dma() {
-  for(unsigned offset = 0; offset < io.dma.length; ++offset) {
-    uint32_t source = (io.dma.source + offset) & 0xffffff;
-    uint32_t target = (io.dma.target + offset) & 0xffffff;
+  while(transfer.offset < io.dma.length) {
+    if(transfer.phase == 0) {
+      transfer.source = (io.dma.source + transfer.offset) & 0xffffff;
+      transfer.target = (io.dma.target + transfer.offset) & 0xffffff;
 
-    if(isROM(source) && isROM(target)) return lock();
-    if(isRAM(source) && isRAM(target)) return lock();
+      if((isROM(transfer.source) && isROM(transfer.target))
+      || (isRAM(transfer.source) && isRAM(transfer.target))) {
+        transfer.offset = 0;
+        return lock();
+      }
+      transfer.phase = 1;
+    }
 
-    step(wait(source));
-    uint8_t data = read(source);
+    if(transfer.phase == 1) {
+      step(wait(transfer.source)); if(stalled) return;
+      transfer.data = read(transfer.source);
+      transfer.phase = 2;
+    }
 
-    step(wait(target));
-    write(target, data);
+    step(wait(transfer.target)); if(stalled) return;
+    write(transfer.target, transfer.data);
+    transfer.phase = 0;
+    ++transfer.offset;
   }
 
+  transfer.offset = 0;
   io.dma.enable = 0;
 }
 
@@ -1384,6 +1460,12 @@ bool HG51B::busy() const {
 void HG51B::power() {
   r = {};
   io = {};
+  task = Task::Next;
+  in = {};
+  stalled = false;
+  advancing = false;
+  fill = {};
+  transfer = {};
 }
 
 }
