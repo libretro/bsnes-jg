@@ -1,7 +1,6 @@
 INCFLAGS := -I$(CORE_DIR)/deps -I$(CORE_DIR)/deps/libsamplerate \
-	-I$(CORE_DIR)/deps/libco -I$(CORE_DIR)/deps/gb \
-	-I$(CORE_DIR)/deps/snes_spc -I$(CORE_DIR)/deps/byuuML \
-	-I$(CORE_DIR)/src -I$(CORE_DIR)/libretro
+	-I$(CORE_DIR)/deps/gb -I$(CORE_DIR)/deps/snes_spc \
+	-I$(CORE_DIR)/deps/byuuML -I$(CORE_DIR)/src -I$(CORE_DIR)/libretro
 
 ifeq ($(platform),unix)
 LIBS += -lm
@@ -24,7 +23,6 @@ SOURCES_C := \
 	$(CORE_DIR)/deps/gb/sm83_cpu.c \
 	$(CORE_DIR)/deps/gb/timing.c \
 	$(CORE_DIR)/deps/gb/workboy.c \
-	$(CORE_DIR)/deps/libco/libco.c \
 	$(CORE_DIR)/deps/libsamplerate/samplerate.c \
 	$(CORE_DIR)/deps/libsamplerate/src_linear.c \
 	$(CORE_DIR)/deps/libsamplerate/src_sinc.c \
