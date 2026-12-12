@@ -180,8 +180,9 @@ void GSU::instructionROL() {
 //$0e bvc e
 //$0f bvs e
 void GSU::instructionBranch(bool take) {
-  int8_t displacement = (int8_t)pipe();
-  if(take) regs.r[15] += displacement;
+  if(next()) in.mode = take;
+  if(next()) { in.data = pipe(); if(stalled) return; }
+  if(in.mode) regs.r[15] += (int8_t)in.data;
 }
 
 //$10-1f(b0) to rN
@@ -205,9 +206,12 @@ void GSU::instructionWITH(unsigned n) {
 //$30-3b(alt0) stw (rN)
 //$30-3b(alt1) stb (rN)
 void GSU::instructionStore(unsigned n) {
-  regs.ramaddr = regs.r[n];
-  writeRAMBuffer(regs.ramaddr, regs.sr());
-  if(!regs.sfr.flag.alt1) writeRAMBuffer(regs.ramaddr ^ 1, regs.sr() >> 8);
+  if(next()) {
+    in.mode = regs.sfr.flag.alt1;
+    regs.ramaddr = regs.r[n];
+  }
+  if(next()) { writeRAMBuffer(regs.ramaddr, regs.sr()); if(stalled) return; }
+  if(!in.mode && next()) { writeRAMBuffer(regs.ramaddr ^ 1, regs.sr() >> 8); if(stalled) return; }
   regs.reset();
 }
 
@@ -242,20 +246,33 @@ void GSU::instructionALT3() {
 //$40-4b(alt0) ldw (rN)
 //$40-4b(alt1) ldb (rN)
 void GSU::instructionLoad(unsigned n) {
-  regs.ramaddr = regs.r[n];
-  regs.dr() = readRAMBuffer(regs.ramaddr);
-  if(!regs.sfr.flag.alt1) regs.dr() |= readRAMBuffer(regs.ramaddr ^ 1) << 8;
+  if(next()) {
+    in.mode = regs.sfr.flag.alt1;
+    regs.ramaddr = regs.r[n];
+  }
+  if(next()) {
+    uint8_t data = readRAMBuffer(regs.ramaddr); if(stalled) return;
+    regs.dr() = data;
+  }
+  if(!in.mode && next()) {
+    uint8_t data = readRAMBuffer(regs.ramaddr ^ 1); if(stalled) return;
+    regs.dr() |= data << 8;
+  }
   regs.reset();
 }
 
 //$4c(alt0) plot
 //$4c(alt1) rpix
 void GSU::instructionPLOT_RPIX() {
-  if(!regs.sfr.flag.alt1) {
-    plot(regs.r[1], regs.r[2]);
+  if(next()) in.mode = regs.sfr.flag.alt1;
+  if(!in.mode) {
+    if(next()) { plot(regs.r[1], regs.r[2]); if(stalled) return; }
     regs.r[1]++;
   } else {
-    regs.dr() = rpix(regs.r[1], regs.r[2]);
+    if(next()) {
+      uint8_t data = rpix(regs.r[1], regs.r[2]); if(stalled) return;
+      regs.dr() = data;
+    }
     regs.sfr.flag.s = (bool)(regs.dr() & 0x8000);
     regs.sfr.flag.z = (bool)(regs.dr() == 0);
   }
@@ -346,18 +363,21 @@ void GSU::instructionAND_BIC(unsigned n) {
 //$80-8f(alt2) mult #N
 //$80-8f(alt3) umult #N
 void GSU::instructionMULT_UMULT(unsigned n) {
-  if(!regs.sfr.flag.alt2) n = regs.r[n];
-  regs.dr() = (!regs.sfr.flag.alt1 ? uint16_t((int8_t)regs.sr() * (int8_t)n) : uint16_t((uint8_t)regs.sr() * (uint8_t)n));
-  regs.sfr.flag.s = (bool)(regs.dr() & 0x8000);
-  regs.sfr.flag.z = (bool)(regs.dr() == 0);
-  regs.reset();
-  if(!regs.cfgr.ms0) step(regs.clsr ? 1 : 2);
+  if(next()) {
+    if(!regs.sfr.flag.alt2) n = regs.r[n];
+    regs.dr() = (!regs.sfr.flag.alt1 ? uint16_t((int8_t)regs.sr() * (int8_t)n) : uint16_t((uint8_t)regs.sr() * (uint8_t)n));
+    regs.sfr.flag.s = (bool)(regs.dr() & 0x8000);
+    regs.sfr.flag.z = (bool)(regs.dr() == 0);
+    regs.reset();
+    in.mode = !regs.cfgr.ms0;
+  }
+  if(in.mode && next()) { step(regs.clsr ? 1 : 2); if(stalled) return; }
 }
 
 //$90 sbk
 void GSU::instructionSBK() {
-  writeRAMBuffer(regs.ramaddr ^ 0, regs.sr() >> 0);
-  writeRAMBuffer(regs.ramaddr ^ 1, regs.sr() >> 8);
+  if(next()) { writeRAMBuffer(regs.ramaddr ^ 0, regs.sr() >> 0); if(stalled) return; }
+  if(next()) { writeRAMBuffer(regs.ramaddr ^ 1, regs.sr() >> 8); if(stalled) return; }
   regs.reset();
 }
 
@@ -420,30 +440,36 @@ void GSU::instructionLOB() {
 //$9f(alt0) fmult
 //$9f(alt1) lmult
 void GSU::instructionFMULT_LMULT() {
-  uint32_t result = (int16_t)regs.sr() * (int16_t)regs.r[6];
-  if(regs.sfr.flag.alt1) regs.r[4] = result;
-  regs.dr() = result >> 16;
-  regs.sfr.flag.s  = (bool)(regs.dr() & 0x8000);
-  regs.sfr.flag.cy = (bool)(result & 0x8000);
-  regs.sfr.flag.z  = (bool)(regs.dr() == 0);
-  regs.reset();
-  step((regs.cfgr.ms0 ? 3 : 7) * (regs.clsr ? 1 : 2));
+  if(next()) {
+    uint32_t result = (int16_t)regs.sr() * (int16_t)regs.r[6];
+    if(regs.sfr.flag.alt1) regs.r[4] = result;
+    regs.dr() = result >> 16;
+    regs.sfr.flag.s  = (bool)(regs.dr() & 0x8000);
+    regs.sfr.flag.cy = (bool)(result & 0x8000);
+    regs.sfr.flag.z  = (bool)(regs.dr() == 0);
+    regs.reset();
+  }
+  if(next()) { step((regs.cfgr.ms0 ? 3 : 7) * (regs.clsr ? 1 : 2)); if(stalled) return; }
 }
 
 //$a0-af(alt0) ibt rN,#pp
 //$a0-af(alt1) lms rN,(yy)
 //$a0-af(alt2) sms (yy),rN
 void GSU::instructionIBT_LMS_SMS(unsigned n) {
-  if(regs.sfr.flag.alt1) {
-    regs.ramaddr = pipe() << 1;
-    uint8_t lo  = readRAMBuffer(regs.ramaddr ^ 0) << 0;
-    regs.r[n] = readRAMBuffer(regs.ramaddr ^ 1) << 8 | lo;
-  } else if(regs.sfr.flag.alt2) {
-    regs.ramaddr = pipe() << 1;
-    writeRAMBuffer(regs.ramaddr ^ 0, regs.r[n] >> 0);
-    writeRAMBuffer(regs.ramaddr ^ 1, regs.r[n] >> 8);
+  if(next()) in.mode = regs.sfr.flag.alt2 << 1 | regs.sfr.flag.alt1;
+  if(in.mode & 1) {
+    if(next()) { uint8_t data = pipe(); if(stalled) return; regs.ramaddr = data << 1; }
+    if(next()) { in.data = readRAMBuffer(regs.ramaddr ^ 0); if(stalled) return; }
+    if(next()) {
+      uint8_t hi = readRAMBuffer(regs.ramaddr ^ 1); if(stalled) return;
+      regs.r[n] = hi << 8 | in.data;
+    }
+  } else if(in.mode & 2) {
+    if(next()) { uint8_t data = pipe(); if(stalled) return; regs.ramaddr = data << 1; }
+    if(next()) { writeRAMBuffer(regs.ramaddr ^ 0, regs.r[n] >> 0); if(stalled) return; }
+    if(next()) { writeRAMBuffer(regs.ramaddr ^ 1, regs.r[n] >> 8); if(stalled) return; }
   } else {
-    regs.r[n] = (int8_t)pipe();
+    if(next()) { uint8_t data = pipe(); if(stalled) return; regs.r[n] = (int8_t)data; }
   }
   regs.reset();
 }
@@ -494,13 +520,14 @@ void GSU::instructionINC(unsigned n) {
 //$df(alt2) ramb
 //$df(alt3) romb
 void GSU::instructionGETC_RAMB_ROMB() {
-  if(!regs.sfr.flag.alt2) {
-    regs.colr = color(readROMBuffer());
-  } else if(!regs.sfr.flag.alt1) {
-    syncRAMBuffer();
+  if(next()) in.mode = regs.sfr.flag.alt2 << 1 | regs.sfr.flag.alt1;
+  if(!(in.mode & 2)) {
+    if(next()) { uint8_t data = readROMBuffer(); if(stalled) return; regs.colr = color(data); }
+  } else if(!(in.mode & 1)) {
+    if(next()) { syncRAMBuffer(); if(stalled) return; }
     regs.rambr = regs.sr() & 0x01;
   } else {
-    syncROMBuffer();
+    if(next()) { syncROMBuffer(); if(stalled) return; }
     regs.rombr = regs.sr() & 0x7f;
   }
   regs.reset();
@@ -519,11 +546,13 @@ void GSU::instructionDEC(unsigned n) {
 //$ef(alt2) getbl
 //$ef(alt3) getbs
 void GSU::instructionGETB() {
-  switch(regs.sfr.flag.alt2 << 1 | regs.sfr.flag.alt1 << 0) {
-  case 0: regs.dr() = readROMBuffer(); break;
-  case 1: regs.dr() = readROMBuffer() << 8 | (uint8_t)regs.sr(); break;
-  case 2: regs.dr() = (regs.sr() & 0xff00) | readROMBuffer(); break;
-  case 3: regs.dr() = (int8_t)readROMBuffer(); break;
+  if(next()) in.mode = regs.sfr.flag.alt2 << 1 | regs.sfr.flag.alt1 << 0;
+  if(next()) { in.data = readROMBuffer(); if(stalled) return; }
+  switch(in.mode) {
+  case 0: regs.dr() = in.data; break;
+  case 1: regs.dr() = in.data << 8 | (uint8_t)regs.sr(); break;
+  case 2: regs.dr() = (regs.sr() & 0xff00) | in.data; break;
+  case 3: regs.dr() = (int8_t)in.data; break;
   }
   regs.reset();
 }
@@ -532,19 +561,23 @@ void GSU::instructionGETB() {
 //$f0-ff(alt1) lm rN,(xx)
 //$f0-ff(alt2) sm (xx),rN
 void GSU::instructionIWT_LM_SM(unsigned n) {
-  if(regs.sfr.flag.alt1) {
-    regs.ramaddr  = pipe() << 0;
-    regs.ramaddr |= pipe() << 8;
-    uint8_t lo  = readRAMBuffer(regs.ramaddr ^ 0) << 0;
-    regs.r[n] = readRAMBuffer(regs.ramaddr ^ 1) << 8 | lo;
-  } else if(regs.sfr.flag.alt2) {
-    regs.ramaddr  = pipe() << 0;
-    regs.ramaddr |= pipe() << 8;
-    writeRAMBuffer(regs.ramaddr ^ 0, regs.r[n] >> 0);
-    writeRAMBuffer(regs.ramaddr ^ 1, regs.r[n] >> 8);
+  if(next()) in.mode = regs.sfr.flag.alt2 << 1 | regs.sfr.flag.alt1;
+  if(in.mode & 3) {
+    if(next()) { uint8_t data = pipe(); if(stalled) return; regs.ramaddr  = data << 0; }
+    if(next()) { uint8_t data = pipe(); if(stalled) return; regs.ramaddr |= data << 8; }
+  }
+  if(in.mode & 1) {
+    if(next()) { in.data = readRAMBuffer(regs.ramaddr ^ 0); if(stalled) return; }
+    if(next()) {
+      uint8_t hi = readRAMBuffer(regs.ramaddr ^ 1); if(stalled) return;
+      regs.r[n] = hi << 8 | in.data;
+    }
+  } else if(in.mode & 2) {
+    if(next()) { writeRAMBuffer(regs.ramaddr ^ 0, regs.r[n] >> 0); if(stalled) return; }
+    if(next()) { writeRAMBuffer(regs.ramaddr ^ 1, regs.r[n] >> 8); if(stalled) return; }
   } else {
-    uint8_t lo  = pipe();
-    regs.r[n] = pipe() << 8 | lo;
+    if(next()) { in.data = pipe(); if(stalled) return; }
+    if(next()) { uint8_t hi = pipe(); if(stalled) return; regs.r[n] = hi << 8 | in.data; }
   }
   regs.reset();
 }
@@ -603,6 +636,13 @@ void GSU::serialize(serializer& s) {
     s.integer(pixelcache[n].offset);
     s.integer(pixelcache[n].bitpend);
     s.array(pixelcache[n].data);
+  }
+
+  if(s.version >= 0x00020104) {
+    s.integer(in.opcode);
+    s.integer(in.step);
+    s.integer(in.mode);
+    s.integer(in.data);
   }
 }
 
@@ -897,6 +937,9 @@ void GSU::power() {
   regs.pipeline = 0x01;  //nop
   regs.ramaddr  = 0x0000;
   regs.reset();
+
+  in = {};
+  stalled = false;
 }
 
 GSU::SCMR::operator unsigned() const {

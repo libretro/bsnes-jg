@@ -24,13 +24,10 @@
 
 namespace SuperFamicom {
 
-struct SuperFX : Processor::GSU, Thread {
+struct SuperFX final : Processor::GSU, Thread {
   ReadableMemory rom;
   WritableMemory ram;
 
-  inline bool synchronizing() const;
-
-  void synchronizeCPU();
   void main();
   void unload();
   void power();
@@ -56,6 +53,8 @@ struct SuperFX : Processor::GSU, Thread {
 
   void flushPixelCache(PixelCache&);
 
+  bool ready(unsigned) const;
+  uint8_t readBus(unsigned, uint8_t = 0x00);
   uint8_t read(unsigned, uint8_t = 0x00) override;
   void write(unsigned, uint8_t) override;
 
@@ -71,6 +70,9 @@ struct SuperFX : Processor::GSU, Thread {
   void writeIO(unsigned, uint8_t);
 
   void step(unsigned) override;
+  void stepAt(unsigned, unsigned);
+  void wait(unsigned, bool);
+  bool stepping() const;
 
   void syncROMBuffer() override;
   uint8_t readROMBuffer() override;
@@ -90,6 +92,67 @@ struct SuperFX : Processor::GSU, Thread {
 private:
   unsigned romMask;
   unsigned ramMask;
+
+  //the GSU stops wherever a step leaves it level with the CPU, and carries on
+  //from there when run again. each part that steps keeps where it had got
+  //to, and what it was called with, and is called again to carry on
+  struct State { enum : unsigned { Next, Idle, Fetch, Execute }; };
+  uint8_t state;
+
+  //a buffered ROM read or RAM write that finishes during a step waits there
+  //for the bus with steps of its own, one level down
+  struct Step {
+    enum : unsigned { Start, ROMWait, RAM, RAMWait, Tick, Done };
+    uint8_t phase;
+    uint8_t clocks;
+  } steps[4];
+
+  struct OpcodeRead {
+    enum : unsigned { Start, Hit, Fill, SyncROM, SyncRAM, Step, Read };
+    uint8_t phase;
+    uint8_t index;   //byte of the cache line being filled
+    bool reading;    //its step is done
+    uint16_t offset;
+    uint32_t address;
+  } opcodeRead;
+
+  bool piping;       //pipe() has advanced R15 for the read
+
+  struct PixelRead {
+    enum : unsigned { Start, Flush1, Flush0, Read };
+    uint8_t phase;
+    uint8_t x;
+    uint8_t y;
+    uint8_t index;   //bitplane
+    bool reading;
+    uint8_t bpp;
+    uint8_t data;
+    uint32_t address;
+  } pixelRead;
+
+  struct PixelFlush {
+    enum : unsigned { Start, Plane, StepRead, Read, StepWrite, Write };
+    uint8_t phase;
+    uint8_t index;   //bitplane
+    uint8_t bpp;
+    uint8_t data;
+    uint32_t address;
+  } pixelFlush;
+
+  struct Plot {
+    enum : unsigned { Start, Flush1, Set, Flush2 };
+    uint8_t phase;
+    uint8_t x;
+    uint8_t color;
+    uint16_t offset;
+  } plotState;
+
+  struct BufferAccess {
+    enum : unsigned { Start, Read };
+    uint8_t phase;
+    uint16_t address;
+    uint8_t data;
+  } bufferAccess;
 };
 
 extern SuperFX superfx;

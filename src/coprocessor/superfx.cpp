@@ -34,10 +34,6 @@ static const uint8_t vector[16] = {
 
 //ROM / RAM access from the S-CPU
 
-bool SuperFX::synchronizing() const {
-  return scheduler.synchronizing();
-}
-
 uint8_t* SuperFX::CPUROM::data() {
   return superfx.rom.data();
 }
@@ -85,106 +81,161 @@ uint8_t SuperFX::color(uint8_t source) {
 }
 
 void SuperFX::plot(uint8_t x, uint8_t y) {
-  if(!regs.por.transparent) {
-    if(regs.scmr.md == 3) {
-      if(regs.por.freezehigh) {
-        if((regs.colr & 0x0f) == 0) return;
+  Plot& p = plotState;
+  if(p.phase == Plot::Start) {
+    if(!regs.por.transparent) {
+      if(regs.scmr.md == 3) {
+        if(regs.por.freezehigh) {
+          if((regs.colr & 0x0f) == 0) return;
+        } else {
+          if(regs.colr == 0) return;
+        }
       } else {
-        if(regs.colr == 0) return;
+        if((regs.colr & 0x0f) == 0) return;
       }
-    } else {
-      if((regs.colr & 0x0f) == 0) return;
     }
+
+    uint8_t color = regs.colr;
+    if(regs.por.dither && regs.scmr.md != 3) {
+      if((x ^ y) & 1) color >>= 4;
+      color &= 0x0f;
+    }
+
+    p.x = x;
+    p.color = color;
+    p.offset = (y << 5) + (x >> 3);
+    p.phase = p.offset != pixelcache[0].offset ? Plot::Flush1 : Plot::Set;
   }
 
-  uint8_t color = regs.colr;
-  if(regs.por.dither && regs.scmr.md != 3) {
-    if((x ^ y) & 1) color >>= 4;
-    color &= 0x0f;
-  }
-
-  uint16_t offset = (y << 5) + (x >> 3);
-  if(offset != pixelcache[0].offset) {
-    flushPixelCache(pixelcache[1]);
+  if(p.phase == Plot::Flush1) {
+    flushPixelCache(pixelcache[1]); if(stalled) return;
     pixelcache[1] = pixelcache[0];
     pixelcache[0].bitpend = 0x00;
-    pixelcache[0].offset = offset;
+    pixelcache[0].offset = p.offset;
+    p.phase = Plot::Set;
   }
 
-  x = (x & 7) ^ 7;
-  pixelcache[0].data[x] = color;
-  pixelcache[0].bitpend |= 1 << x;
-  if(pixelcache[0].bitpend == 0xff) {
-    flushPixelCache(pixelcache[1]);
+  if(p.phase == Plot::Set) {
+    unsigned bit = (p.x & 7) ^ 7;
+    pixelcache[0].data[bit] = p.color;
+    pixelcache[0].bitpend |= 1 << bit;
+    p.phase = pixelcache[0].bitpend == 0xff ? Plot::Flush2 : Plot::Start;
+  }
+
+  if(p.phase == Plot::Flush2) {
+    flushPixelCache(pixelcache[1]); if(stalled) return;
     pixelcache[1] = pixelcache[0];
     pixelcache[0].bitpend = 0x00;
+    p.phase = Plot::Start;
   }
 }
 
 uint8_t SuperFX::rpix(uint8_t x, uint8_t y) {
-  flushPixelCache(pixelcache[1]);
-  flushPixelCache(pixelcache[0]);
-
-  unsigned cn = 0;  //character number
-  switch(regs.por.obj ? 3 : regs.scmr.ht) {
-  case 0: cn = ((x & 0xf8) << 1) + ((y & 0xf8) >> 3); break;
-  case 1: cn = ((x & 0xf8) << 1) + ((x & 0xf8) >> 1) + ((y & 0xf8) >> 3); break;
-  case 2: cn = ((x & 0xf8) << 1) + ((x & 0xf8) << 0) + ((y & 0xf8) >> 3); break;
-  case 3: cn = ((y & 0x80) << 2) + ((x & 0x80) << 1) + ((y & 0x78) << 1) + ((x & 0x78) >> 3); break;
-  }
-  unsigned bpp = 2 << (regs.scmr.md - (regs.scmr.md >> 1));  // = [regs.scmr.md]{ 2, 4, 4, 8 };
-  unsigned addr = 0x700000 + (cn * (bpp << 3)) + (regs.scbr << 10) + ((y & 0x07) * 2);
-  uint8_t data = 0x00;
-  x = (x & 7) ^ 7;
-
-  for(unsigned n = 0; n < bpp; ++n) {
-    unsigned byte = ((n >> 1) << 4) + (n & 1);  // = [n]{ 0, 1, 16, 17, 32, 33, 48, 49 };
-    step(regs.clsr ? 5 : 6);
-    data |= ((read(addr + byte) >> x) & 1) << n;
+  PixelRead& p = pixelRead;
+  if(p.phase == PixelRead::Start) {
+    p.x = x;
+    p.y = y;
+    p.phase = PixelRead::Flush1;
   }
 
-  return data;
+  if(p.phase == PixelRead::Flush1) {
+    flushPixelCache(pixelcache[1]); if(stalled) return 0;
+    p.phase = PixelRead::Flush0;
+  }
+
+  if(p.phase == PixelRead::Flush0) {
+    flushPixelCache(pixelcache[0]); if(stalled) return 0;
+
+    unsigned cn = 0;  //character number
+    switch(regs.por.obj ? 3 : regs.scmr.ht) {
+    case 0: cn = ((p.x & 0xf8) << 1) + ((p.y & 0xf8) >> 3); break;
+    case 1: cn = ((p.x & 0xf8) << 1) + ((p.x & 0xf8) >> 1) + ((p.y & 0xf8) >> 3); break;
+    case 2: cn = ((p.x & 0xf8) << 1) + ((p.x & 0xf8) << 0) + ((p.y & 0xf8) >> 3); break;
+    case 3: cn = ((p.y & 0x80) << 2) + ((p.x & 0x80) << 1) + ((p.y & 0x78) << 1) + ((p.x & 0x78) >> 3); break;
+    }
+    p.bpp = 2 << (regs.scmr.md - (regs.scmr.md >> 1));  // = [regs.scmr.md]{ 2, 4, 4, 8 };
+    p.address = 0x700000 + (cn * (p.bpp << 3)) + (regs.scbr << 10) + ((p.y & 0x07) * 2);
+    p.data = 0x00;
+    p.index = 0;
+    p.reading = false;
+    p.phase = PixelRead::Read;
+  }
+
+  unsigned bit = (p.x & 7) ^ 7;
+  while(p.index < p.bpp) {
+    unsigned byte = ((p.index >> 1) << 4) + (p.index & 1);  // = [n]{ 0, 1, 16, 17, 32, 33, 48, 49 };
+    if(!p.reading) { step(regs.clsr ? 5 : 6); if(stalled) return 0; p.reading = true; }
+    uint8_t data = read(p.address + byte); if(stalled) return 0;
+    p.data |= ((data >> bit) & 1) << p.index;
+    p.reading = false;
+    ++p.index;
+  }
+
+  p.phase = PixelRead::Start;
+  return p.data;
 }
 
 void SuperFX::flushPixelCache(PixelCache& pcache) {
-  if(pcache.bitpend == 0x00) return;
+  PixelFlush& f = pixelFlush;
+  if(f.phase == PixelFlush::Start) {
+    if(pcache.bitpend == 0x00) return;
 
-  uint8_t x = pcache.offset << 3;
-  uint8_t y = pcache.offset >> 5;
+    uint8_t x = pcache.offset << 3;
+    uint8_t y = pcache.offset >> 5;
 
-  unsigned cn = 0;  //character number
-  switch(regs.por.obj ? 3 : regs.scmr.ht) {
-  case 0: cn = ((x & 0xf8) << 1) + ((y & 0xf8) >> 3); break;
-  case 1: cn = ((x & 0xf8) << 1) + ((x & 0xf8) >> 1) + ((y & 0xf8) >> 3); break;
-  case 2: cn = ((x & 0xf8) << 1) + ((x & 0xf8) << 0) + ((y & 0xf8) >> 3); break;
-  case 3: cn = ((y & 0x80) << 2) + ((x & 0x80) << 1) + ((y & 0x78) << 1) + ((x & 0x78) >> 3); break;
-  }
-  unsigned bpp = 2 << (regs.scmr.md - (regs.scmr.md >> 1));  // = [regs.scmr.md]{ 2, 4, 4, 8 };
-  unsigned addr = 0x700000 + (cn * (bpp << 3)) + (regs.scbr << 10) + ((y & 0x07) * 2);
-
-  for(unsigned n = 0; n < bpp; ++n) {
-    unsigned byte = ((n >> 1) << 4) + (n & 1);  // = [n]{ 0, 1, 16, 17, 32, 33, 48, 49 };
-    uint8_t data = 0x00;
-    for(unsigned i = 0; i < 8; ++i) data |= ((pcache.data[i] >> n) & 1) << i;
-    if(pcache.bitpend != 0xff) {
-      step(regs.clsr ? 5 : 6);
-      data &= pcache.bitpend;
-      data |= read(addr + byte) & ~pcache.bitpend;
+    unsigned cn = 0;  //character number
+    switch(regs.por.obj ? 3 : regs.scmr.ht) {
+    case 0: cn = ((x & 0xf8) << 1) + ((y & 0xf8) >> 3); break;
+    case 1: cn = ((x & 0xf8) << 1) + ((x & 0xf8) >> 1) + ((y & 0xf8) >> 3); break;
+    case 2: cn = ((x & 0xf8) << 1) + ((x & 0xf8) << 0) + ((y & 0xf8) >> 3); break;
+    case 3: cn = ((y & 0x80) << 2) + ((x & 0x80) << 1) + ((y & 0x78) << 1) + ((x & 0x78) >> 3); break;
     }
-    step(regs.clsr ? 5 : 6);
-    write(addr + byte, data);
+    f.bpp = 2 << (regs.scmr.md - (regs.scmr.md >> 1));  // = [regs.scmr.md]{ 2, 4, 4, 8 };
+    f.address = 0x700000 + (cn * (f.bpp << 3)) + (regs.scbr << 10) + ((y & 0x07) * 2);
+    f.index = 0;
+    f.phase = PixelFlush::Plane;
+  }
+
+  while(f.index < f.bpp) {
+    unsigned byte = ((f.index >> 1) << 4) + (f.index & 1);  // = [n]{ 0, 1, 16, 17, 32, 33, 48, 49 };
+    if(f.phase == PixelFlush::Plane) {
+      f.data = 0x00;
+      for(unsigned i = 0; i < 8; ++i) f.data |= ((pcache.data[i] >> f.index) & 1) << i;
+      f.phase = pcache.bitpend != 0xff ? PixelFlush::StepRead : PixelFlush::StepWrite;
+    }
+    if(f.phase == PixelFlush::StepRead) {
+      step(regs.clsr ? 5 : 6); if(stalled) return;
+      f.phase = PixelFlush::Read;
+    }
+    if(f.phase == PixelFlush::Read) {
+      uint8_t data = read(f.address + byte); if(stalled) return;
+      f.data &= pcache.bitpend;
+      f.data |= data & ~pcache.bitpend;
+      f.phase = PixelFlush::StepWrite;
+    }
+    if(f.phase == PixelFlush::StepWrite) {
+      step(regs.clsr ? 5 : 6); if(stalled) return;
+      f.phase = PixelFlush::Write;
+    }
+    write(f.address + byte, f.data); if(stalled) return;
+    f.phase = PixelFlush::Plane;
+    ++f.index;
   }
 
   pcache.bitpend = 0x00;
+  f.phase = PixelFlush::Start;
 }
 
-uint8_t SuperFX::read(unsigned addr, uint8_t data) {
+//ROM and RAM are only available to the GSU while it has the bus
+bool SuperFX::ready(unsigned addr) const {
+  if((addr & 0xc00000) == 0x000000) return regs.scmr.ron;  //$00-3f:0000-7fff,:8000-ffff
+  if((addr & 0xe00000) == 0x400000) return regs.scmr.ron;  //$40-5f:0000-ffff
+  if((addr & 0xe00000) == 0x600000) return regs.scmr.ran;  //$60-7f:0000-ffff
+  return true;
+}
+
+uint8_t SuperFX::readBus(unsigned addr, uint8_t data) {
   if((addr & 0xc00000) == 0x000000) {  //$00-3f:0000-7fff,:8000-ffff
-    while(!regs.scmr.ron) {
-      step(6);
-      synchronizeCPU();
-      if(synchronizing()) break;
-    }
     addr = (((addr & 0x3f0000) >> 1) | (addr & 0x7fff));
     addr = Bus::mirror(addr, rom.size());
     return rom.read(addr);
@@ -192,77 +243,103 @@ uint8_t SuperFX::read(unsigned addr, uint8_t data) {
 
   if((addr & 0xe00000) == 0x400000) {  //$40-5f:0000-ffff
     addr = Bus::mirror(addr, rom.size());
-    while(!regs.scmr.ron) {
-      step(6);
-      synchronizeCPU();
-      if(synchronizing()) break;
-    }
     return rom.read(addr);
   }
 
   if((addr & 0xe00000) == 0x600000) {  //$60-7f:0000-ffff
-    while(!regs.scmr.ran) {
-      step(6);
-      synchronizeCPU();
-      if(synchronizing()) break;
-    }
     return ram.read(addr & ramMask);
   }
 
   return data;
 }
 
+uint8_t SuperFX::read(unsigned addr, uint8_t data) {
+  while(stepping() || !ready(addr)) { step(6); if(stalled) return 0; }
+  return readBus(addr, data);
+}
+
 void SuperFX::write(unsigned addr, uint8_t data) {
   if((addr & 0xe00000) == 0x600000) {  //$60-7f:0000-ffff
-    while(!regs.scmr.ran) {
-      step(6);
-      synchronizeCPU();
-      if(synchronizing()) break;
-    }
+    while(stepping() || !regs.scmr.ran) { step(6); if(stalled) return; }
     return ram.write(addr & ramMask, data);
   }
 }
 
 uint8_t SuperFX::readOpcode(uint16_t addr) {
-  uint16_t offset = addr - regs.cbr;
-  if(offset < 512) {
-    if(cache.valid[offset >> 4] == false) {
-      unsigned dp = offset & 0xfff0;
-      unsigned sp = (regs.pbr << 16) + ((regs.cbr + dp) & 0xfff0);
-      for(unsigned n = 0; n < 16; ++n) {
-        step(regs.clsr ? 5 : 6);
-        cache.buffer[dp++] = read(sp++);
+  OpcodeRead& f = opcodeRead;
+  if(f.phase == OpcodeRead::Start) {
+    f.offset = addr - regs.cbr;
+    if(f.offset < 512) {
+      if(cache.valid[f.offset >> 4] == false) {
+        f.address = (regs.pbr << 16) + ((regs.cbr + (f.offset & 0xfff0)) & 0xfff0);
+        f.index = 0;
+        f.reading = false;
+        f.phase = OpcodeRead::Fill;
+      } else {
+        f.phase = OpcodeRead::Hit;
       }
-      cache.valid[offset >> 4] = true;
     } else {
-      step(regs.clsr ? 1 : 2);
+      f.address = regs.pbr << 16 | addr;
+      //$00-5f:0000-ffff ROM, $60-7f:0000-ffff RAM
+      f.phase = regs.pbr <= 0x5f ? OpcodeRead::SyncROM : OpcodeRead::SyncRAM;
     }
-    return cache.buffer[offset];
   }
 
-  if(regs.pbr <= 0x5f) {
-    //$00-5f:0000-ffff ROM
-    syncROMBuffer();
-    step(regs.clsr ? 5 : 6);
-    return read(regs.pbr << 16 | addr);
-  } else {
-    //$60-7f:0000-ffff RAM
-    syncRAMBuffer();
-    step(regs.clsr ? 5 : 6);
-    return read(regs.pbr << 16 | addr);
+  uint8_t data = 0x00;
+  if(f.phase == OpcodeRead::Hit) {
+    step(regs.clsr ? 1 : 2); if(stalled) return 0;
+    data = cache.buffer[f.offset];
   }
+
+  if(f.phase == OpcodeRead::Fill) {
+    unsigned dp = f.offset & 0xfff0;
+    while(f.index < 16) {
+      if(!f.reading) { step(regs.clsr ? 5 : 6); if(stalled) return 0; f.reading = true; }
+      uint8_t byte = read(f.address + f.index); if(stalled) return 0;
+      cache.buffer[dp + f.index] = byte;
+      f.reading = false;
+      ++f.index;
+    }
+    cache.valid[f.offset >> 4] = true;
+    data = cache.buffer[f.offset];
+  }
+
+  if(f.phase == OpcodeRead::SyncROM || f.phase == OpcodeRead::SyncRAM) {
+    if(f.phase == OpcodeRead::SyncROM) syncROMBuffer(); else syncRAMBuffer();
+    if(stalled) return 0;
+    f.phase = OpcodeRead::Step;
+  }
+
+  if(f.phase == OpcodeRead::Step) {
+    step(regs.clsr ? 5 : 6); if(stalled) return 0;
+    f.phase = OpcodeRead::Read;
+  }
+
+  if(f.phase == OpcodeRead::Read) {
+    data = read(f.address); if(stalled) return 0;
+  }
+
+  f.phase = OpcodeRead::Start;
+  return data;
 }
 
 uint8_t SuperFX::peekpipe() {
+  uint8_t data = readOpcode(regs.r[15]); if(stalled) return 0;
   uint8_t result = regs.pipeline;
-  regs.pipeline = readOpcode(regs.r[15]);
+  regs.pipeline = data;
   regs.r[15].modified = false;
   return result;
 }
 
 uint8_t SuperFX::pipe() {
+  if(!piping) {
+    ++regs.r[15];
+    piping = true;
+  }
+  uint8_t data = readOpcode(regs.r[15]); if(stalled) return 0;
+  piping = false;
   uint8_t result = regs.pipeline;
-  regs.pipeline = readOpcode(++regs.r[15]);
+  regs.pipeline = data;
   regs.r[15].modified = false;
   return result;
 }
@@ -397,31 +474,100 @@ void SuperFX::writeIO(unsigned addr, uint8_t data) {
 }
 
 void SuperFX::step(unsigned clocks) {
-  if(regs.romcl) {
-    regs.romcl -= std::min(clocks, regs.romcl);
-    if(regs.romcl == 0) {
-      regs.sfr.flag.r = 0;
-      regs.romdr = read((regs.rombr << 16) + regs.r[14]);
+  if(steps[0].phase == Step::Done) {  //called again after stalling at its end
+    steps[0].phase = Step::Start;
+    return;
+  }
+  //no buffered access to finish, and not carrying on with a step: just time
+  if(steps[0].phase == Step::Start && !regs.romcl && !regs.ramcl) {
+    clock += clocks * (uint64_t)cpu.frequency;
+    if(clock >= 0) {
+      steps[0].phase = Step::Done;
+      stalled = true;
+    }
+    return;
+  }
+  stepAt(0, clocks);
+}
+
+//true while a step is under way: it has stalled, and is to be called again
+bool SuperFX::stepping() const {
+  return steps[0].phase != Step::Start;
+}
+
+//a step stalls once it leaves the GSU level with the CPU. called again, it
+//carries on: with the bus wait it was in, or by returning if it had finished
+void SuperFX::stepAt(unsigned level, unsigned clocks) {
+  Step& f = steps[level];
+  bool nest = level + 1 < sizeof(steps) / sizeof(steps[0]);
+
+  if(f.phase == Step::Start) {
+    f.clocks = clocks;
+    f.phase = Step::RAM;
+    if(regs.romcl) {
+      regs.romcl -= std::min(clocks, regs.romcl);
+      if(regs.romcl == 0) {
+        regs.sfr.flag.r = 0;
+        f.phase = Step::ROMWait;
+      }
     }
   }
 
-  if(regs.ramcl) {
-    regs.ramcl -= std::min(clocks, regs.ramcl);
-    if(regs.ramcl == 0) {
-      write(0x700000 + (regs.rambr << 16) + regs.ramar, regs.ramdr);
+  while(f.phase == Step::ROMWait) {
+    unsigned addr = (regs.rombr << 16) + regs.r[14];
+    if((!nest || steps[level + 1].phase == Step::Start) && ready(addr)) {
+      regs.romdr = readBus(addr);
+      f.phase = Step::RAM;
+      break;
+    }
+    wait(level, nest); if(stalled) return;
+  }
+
+  if(f.phase == Step::RAM) {
+    f.phase = Step::Tick;
+    if(regs.ramcl) {
+      regs.ramcl -= std::min((unsigned)f.clocks, regs.ramcl);
+      if(regs.ramcl == 0) f.phase = Step::RAMWait;
     }
   }
 
-  clock += clocks * (uint64_t)cpu.frequency;
-  synchronizeCPU();
+  while(f.phase == Step::RAMWait) {
+    unsigned addr = 0x700000 + (regs.rambr << 16) + regs.ramar;
+    if((!nest || steps[level + 1].phase == Step::Start) && ready(addr)) {
+      ram.write(addr & ramMask, regs.ramdr);
+      f.phase = Step::Tick;
+      break;
+    }
+    wait(level, nest); if(stalled) return;
+  }
+
+  if(f.phase == Step::Tick) {
+    clock += f.clocks * (uint64_t)cpu.frequency;
+    if(clock >= 0) {
+      f.phase = Step::Done;
+      stalled = true;
+      return;
+    }
+  }
+
+  f.phase = Step::Start;
+}
+
+//one step(6) of a bus wait during a step at level. the original nested
+//these without limit; past the deepest level kept here (the CPU rewriting R14
+//again and again while it has the bus) the step just takes the time
+void SuperFX::wait(unsigned level, bool nest) {
+  if(nest) return stepAt(level + 1, 6);
+  clock += 6 * (uint64_t)cpu.frequency;
+  if(clock >= 0) stalled = true;
 }
 
 void SuperFX::syncROMBuffer() {
-  if(regs.romcl) step(regs.romcl);
+  if(stepping() || regs.romcl) step(regs.romcl);
 }
 
 uint8_t SuperFX::readROMBuffer() {
-  syncROMBuffer();
+  syncROMBuffer(); if(stalled) return 0;
   return regs.romdr;
 }
 
@@ -431,19 +577,31 @@ void SuperFX::updateROMBuffer() {
 }
 
 void SuperFX::syncRAMBuffer() {
-  if(regs.ramcl) step(regs.ramcl);
+  if(stepping() || regs.ramcl) step(regs.ramcl);
 }
 
 uint8_t SuperFX::readRAMBuffer(uint16_t addr) {
-  syncRAMBuffer();
-  return read(0x700000 + (regs.rambr << 16) + addr);
+  BufferAccess& b = bufferAccess;
+  if(b.phase == BufferAccess::Start) {
+    b.address = addr;
+    syncRAMBuffer(); if(stalled) return 0;
+    b.phase = BufferAccess::Read;
+  }
+  uint8_t data = read(0x700000 + (regs.rambr << 16) + b.address); if(stalled) return 0;
+  b.phase = BufferAccess::Start;
+  return data;
 }
 
 void SuperFX::writeRAMBuffer(uint16_t addr, uint8_t data) {
-  syncRAMBuffer();
+  BufferAccess& b = bufferAccess;
+  if(!stepping()) {
+    b.address = addr;
+    b.data = data;
+  }
+  syncRAMBuffer(); if(stalled) return;
   regs.ramcl = regs.clsr ? 5 : 6;
-  regs.ramar = addr;
-  regs.ramdr = data;
+  regs.ramar = b.address;
+  regs.ramdr = b.data;
 }
 
 void SuperFX::serialize(serializer& s) {
@@ -451,25 +609,72 @@ void SuperFX::serialize(serializer& s) {
   Thread::serialize(s);
 
   s.array(ram.data(), ram.size());
+
+  if(s.version >= 0x00020104) {
+    s.integer(state);
+    for(Step& f : steps) {
+      s.integer(f.phase);
+      s.integer(f.clocks);
+    }
+    s.integer(opcodeRead.phase);
+    s.integer(opcodeRead.index);
+    s.boolean(opcodeRead.reading);
+    s.integer(opcodeRead.offset);
+    s.integer(opcodeRead.address);
+    s.boolean(piping);
+    s.integer(pixelRead.phase);
+    s.integer(pixelRead.x);
+    s.integer(pixelRead.y);
+    s.integer(pixelRead.index);
+    s.boolean(pixelRead.reading);
+    s.integer(pixelRead.bpp);
+    s.integer(pixelRead.data);
+    s.integer(pixelRead.address);
+    s.integer(pixelFlush.phase);
+    s.integer(pixelFlush.index);
+    s.integer(pixelFlush.bpp);
+    s.integer(pixelFlush.data);
+    s.integer(pixelFlush.address);
+    s.integer(plotState.phase);
+    s.integer(plotState.x);
+    s.integer(plotState.color);
+    s.integer(plotState.offset);
+    s.integer(bufferAccess.phase);
+    s.integer(bufferAccess.address);
+    s.integer(bufferAccess.data);
+  }
 }
 
 SuperFX superfx;
 
-void SuperFX::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
+static void Run() {
+  superfx.main();
 }
 
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    superfx.main();
-  }
-}
-
+//runs the next instruction, or carries on with the one that stalled
 void SuperFX::main() {
-  if(regs.sfr.flag.g == 0) return step(6);
+  stalled = false;
+  if(state == State::Next) state = regs.sfr.flag.g ? State::Fetch : State::Idle;
 
-  instruction(peekpipe());
+  if(state == State::Idle) {
+    step(6); if(stalled) return;
+    state = State::Next;
+    return;
+  }
+
+  if(state == State::Fetch) {
+    in.opcode = peekpipe(); if(stalled) return;
+    in.step = 0;
+    state = State::Execute;
+  }
+
+  in.calls = 0;
+  instruction(in.opcode);
+  if(stalled) {
+    in.step = in.calls - 1;
+    return;
+  }
+  state = State::Next;
 
   if(regs.r[14].modified) {
     regs.r[14].modified = false;
@@ -491,7 +696,7 @@ void SuperFX::unload() {
 
 void SuperFX::power() {
   GSU::power();
-  create(Enter, Frequency);
+  attach(Run, Frequency);
 
   romMask = rom.size() - 1;
   ramMask = ram.size() - 1;
@@ -509,6 +714,15 @@ void SuperFX::power() {
   regs.ramcl = 0;
   regs.ramar = 0;
   regs.ramdr = 0;
+
+  state = State::Next;
+  for(Step& f : steps) f = {};
+  opcodeRead = {};
+  piping = false;
+  pixelRead = {};
+  pixelFlush = {};
+  plotState = {};
+  bufferAccess = {};
 }
 
 }
