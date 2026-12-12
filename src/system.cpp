@@ -171,7 +171,6 @@ void System::serializeAll(serializer& s, bool synchronize) {
 
   if(!synchronize) {
     cpu.serializeStack(s);
-    smp.serializeStack(s);
     for(Thread* coprocessor : cpu.coprocessors) {
       if(coprocessor->thread) coprocessor->serializeStack(s);
     }
@@ -248,7 +247,6 @@ void System::runToSaveNormal() {
     }
   };
 
-  synchronize(smp.thread);
   for(Thread* coprocessor : cpu.coprocessors) {
     if(coprocessor->thread) synchronize(coprocessor->thread);
   }
@@ -269,11 +267,7 @@ void System::runToSaveSpecial() {
   };
 
   while(true) {
-    //SMP thread is synchronized twice to ensure the CPU and SMP are closely aligned:
-    //this is extremely critical for Tales of Phantasia and Star Ocean.
-    if(!synchronize(smp.thread)) continue;
     if(!synchronize(cpu.thread)) continue;
-    if(!synchronize(smp.thread)) continue;
 
     bool synchronized = true;
     for(Thread* coprocessor : cpu.coprocessors) {

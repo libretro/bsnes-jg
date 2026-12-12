@@ -1115,7 +1115,7 @@ void CPU::serialize(serializer& s) {
 }
 
 void CPU::synchronizeSMP() {
-  if(smp.clock < 0) scheduler.resume(smp.thread);
+  if(smp.clock < 0) smp.main();
 }
 
 void CPU::synchronizePPU() {

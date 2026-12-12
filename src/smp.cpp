@@ -68,11 +68,9 @@ const uint8_t SMP::iplrom[64] = {
 };
 
 static const unsigned cycleWaitStates[4] = {2, 4, 10, 20};
+//forcefully sync SMP to CPU in case chips are not communicating
+static const int64_t aheadLimit = 768 * 24 * (int64_t)24000000;
 static const unsigned timerWaitStates[4] = {2, 4,  8, 16};
-
-bool SMP::synchronizing() const {
-  return scheduler.synchronizing();
-}
 
 bool SMP::raise(bool& data, bool value) {
   return !data && value ? (data = value, true) : (data = value, false);
@@ -93,17 +91,35 @@ void SMP::idle() {
   waitIdle();
 }
 
+void SMP::stall(unsigned phase_) {
+  phase = phase_;
+  stalled = true;
+}
+
 uint8_t SMP::read(uint16_t address) {
   //Kishin Douji Zenki - Tenchi Meidou requires bus hold delays on CPU I/O reads.
   //smp_mem_access_times requires no bus hold delays on APU RAM reads.
   if((address & 0xfffc) == 0x00f4) {
-    wait(address, 1);
+    if(phase == Phase::Read) {
+      phase = Phase::None;
+      return held;
+    }
+    if(phase == Phase::None) {
+      wait(address, 1);
+      if(clock >= 0) return stall(Phase::Waited), 0x00;  //the CPU may write it first
+    }
+    phase = Phase::None;
     uint8_t data = readRAM(address);
-    if((address & 0xfff0) == 0x00f0) data = readIO(address);
+    data = readIO(address);
     wait(address, 1);
+    if(clock > aheadLimit) return held = data, stall(Phase::Read), 0x00;
     return data;
   } else {
-    wait(address, 0);
+    if(phase == Phase::None) {
+      wait(address, 0);
+      if(clock > aheadLimit) return stall(Phase::Waited), 0x00;
+    }
+    phase = Phase::None;
     uint8_t data = readRAM(address);
     if((address & 0xfff0) == 0x00f0) data = readIO(address);
     return data;
@@ -111,7 +127,14 @@ uint8_t SMP::read(uint16_t address) {
 }
 
 void SMP::write(uint16_t address, uint8_t data) {
-  wait(address);
+  if(phase == Phase::None) {
+    wait(address);
+    //the CPU I/O ports, and clearing them, wait for the CPU to catch up
+    if(clock > aheadLimit || (clock >= 0
+    && ((address & 0xfffc) == 0x00f4 || (address == 0x00f1 && data & 0x30))))
+      return stall(Phase::Waited);
+  }
+  phase = Phase::None;
   writeRAM(address, data);  //even IO writes affect underlying RAM
   if((address & 0xfff0) == 0x00f0) writeIO(address, data);
 }
@@ -165,19 +188,15 @@ uint8_t SMP::readIO(uint16_t address) {
     return dsp.read(io.dspAddr & 0x7f);
 
   case 0xf4:  //CPUIO0
-    synchronizeCPU();
     return io.apu0;
 
   case 0xf5:  //CPUIO1
-    synchronizeCPU();
     return io.apu1;
 
   case 0xf6:  //CPUIO2
-    synchronizeCPU();
     return io.apu2;
 
   case 0xf7:  //CPUIO3
-    synchronizeCPU();
     return io.apu3;
 
   case 0xf8:  //AUXIO4
@@ -247,13 +266,11 @@ void SMP::writeIO(uint16_t address, uint8_t data) {
     }
 
     if(data & 0x10) {
-      synchronizeCPU();
       io.apu0 = 0x00;
       io.apu1 = 0x00;
     }
 
     if(data & 0x20) {
-      synchronizeCPU();
       io.apu2 = 0x00;
       io.apu3 = 0x00;
     }
@@ -271,22 +288,18 @@ void SMP::writeIO(uint16_t address, uint8_t data) {
     break;
 
   case 0xf4:  //CPUIO0
-    synchronizeCPU();
     io.cpu0 = data;
     break;
 
   case 0xf5:  //CPUIO1
-    synchronizeCPU();
     io.cpu1 = data;
     break;
 
   case 0xf6:  //CPUIO2
-    synchronizeCPU();
     io.cpu2 = data;
     break;
 
   case 0xf7:  //CPUIO3
-    synchronizeCPU();
     io.cpu3 = data;
     break;
 
@@ -343,8 +356,6 @@ void SMP::step(unsigned clocks) {
   clock += clocks * (uint64_t)cpu.frequency;
   dsp.clock -= clocks;
   synchronizeDSP();
-  //forcefully sync SMP to CPU in case chips are not communicating
-  if(clock > 768 * 24 * (int64_t)24000000) synchronizeCPU();
 }
 
 void SMP::stepIdle(unsigned clocks) {
@@ -444,27 +455,22 @@ void SMP::serialize(serializer& s) {
   s.boolean(timer2.line);
   s.boolean(timer2.enable);
   s.integer(timer2.target);
-}
 
-void SMP::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
+  if(s.version >= 0x00020104) {
+    s.integer(phase);
+    s.integer(held);
+  }
 }
 
 void SMP::synchronizeDSP() {
   while(dsp.clock < 0) dsp.main();
 }
 
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    smp.main();
-  }
-}
-
+//runs until an access has to wait for the CPU; the instruction carries on
+//from that access next time
 void SMP::main() {
-  if(r.wait) return instructionWait();
-  else if(r.stop) return instructionStop();
-  instruction();
+  stalled = false;
+  do execute(); while(!stalled);
 }
 
 bool SMP::load() {
@@ -473,7 +479,9 @@ bool SMP::load() {
 
 void SMP::power() {
   SPC700::power();
-  create(Enter, system.apuFrequency() / 12.0);
+  attach(nullptr, system.apuFrequency() / 12.0);  //run by CPU::synchronizeSMP()
+  phase = Phase::None;
+  held = 0;
 
   r.pc.byte.l = iplrom[62];
   r.pc.byte.h = iplrom[63];

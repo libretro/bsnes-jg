@@ -45,8 +45,12 @@ namespace Processor {
 
 SPC700::~SPC700() {}
 
+//a bus access that stalls changes nothing: PC and S move once it is made
+
 uint8_t SPC700::fetch() {
-  return read(PC++);
+  uint8_t data = read(PC);
+  if(!stalled) PC++;
+  return data;
 }
 
 uint8_t SPC700::load(uint8_t address) {
@@ -58,11 +62,29 @@ void SPC700::store(uint8_t address, uint8_t data) {
 }
 
 uint8_t SPC700::pull() {
-  return read(1 << 8 | ++S);
+  uint8_t data = read(1 << 8 | (uint8_t)(S + 1));
+  if(!stalled) S++;
+  return data;
 }
 
 void SPC700::push(uint8_t data) {
-  return write(1 << 8 | S--, data);
+  write(1 << 8 | S, data);
+  if(!stalled) S--;
+}
+
+//true for the next bus access of the instruction, unless the instruction made
+//it before it last stalled
+bool SPC700::next() {
+  return t.calls++ >= t.step;
+}
+
+//runs the next instruction, or carries on with the one that stalled
+void SPC700::execute() {
+  t.calls = 0;
+  if(r.wait) instructionWait();
+  else if(r.stop) instructionStop();
+  else instruction();
+  t.step = stalled ? t.calls - 1 : 0;
 }
 
 uint8_t SPC700::algorithmADC(uint8_t x, uint8_t y) {
@@ -198,18 +220,20 @@ uint16_t SPC700::algorithmSBW(uint16_t x, uint16_t y) {
 
 void SPC700::instructionAbsoluteBitModify(uint8_t mode) {
   mode &= 0x07;
-  uint16_t address = fetch();
-  address |= fetch() << 8;
-  uint8_t bit = address >> 13;
-  address &= 0x1fff;
-  uint8_t data = read(address);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; }
+  uint8_t bit = t.address >> 13;
+  uint16_t address = t.address & 0x1fff;
+  if(next()) {
+    t.data = read(address); if(stalled) return;
+    if(mode == 0 || mode == 1 || mode == 4 || mode == 6) idle();
+  }
+  uint8_t data = t.data;
   switch(mode) {
   case 0:  //or addr:bit
-    idle();
     CF |= bool(data & 1 << bit);
     break;
   case 1:  //or !addr:bit
-    idle();
     CF |= !bool(data & 1 << bit);
     break;
   case 2:  //and addr:bit
@@ -219,189 +243,176 @@ void SPC700::instructionAbsoluteBitModify(uint8_t mode) {
     CF &= !bool(data & 1 << bit);
     break;
   case 4:  //eor addr:bit
-    idle();
     CF ^= bool(data & 1 << bit);
     break;
   case 5:  //ld addr:bit
     CF = bool(data & 1 << bit);
     break;
   case 6:  //st addr:bit
-    idle();
     data &= ~(1 << bit);
     data |= CF << bit;
-    write(address, data);
+    if(next()) { write(address, data); if(stalled) return; }
     break;
   case 7:  //not addr:bit
     data ^= 1 << bit;
-    write(address, data);
+    if(next()) { write(address, data); if(stalled) return; }
     break;
   }
 }
 
 void SPC700::instructionAbsoluteBitSet(uint8_t bit, bool value) {
   bit &= 0x07;
-  uint8_t address = fetch();
-  uint8_t data = load(address);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; }
+  uint8_t data = t.data;
   data &= ~(1 << bit);
   data |= value << bit;
-  store(address, data);
+  if(next()) { store(t.address, data); if(stalled) return; }
 }
 
 void SPC700::instructionAbsoluteRead(fpb op, uint8_t &target) {
-  uint16_t address = fetch();
-  address |= fetch() << 8;
-  uint8_t data = read(address);
-  target = alu(target, data);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; }
+  if(next()) { t.data = read(t.address); if(stalled) return; }
+  target = alu(target, t.data);
 }
 
 void SPC700::instructionAbsoluteModify(fps op) {
-  uint16_t address = fetch();
-  address |= fetch() << 8;
-  uint8_t data = read(address);
-  write(address, alu(data));
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; }
+  if(next()) { t.data = read(t.address); if(stalled) return; t.data = alu(t.data); }
+  if(next()) { write(t.address, t.data); if(stalled) return; }
 }
 
 void SPC700::instructionAbsoluteWrite(uint8_t &data) {
-  uint16_t address = fetch();
-  address |= fetch() << 8;
-  read(address);
-  write(address, data);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; }
+  if(next()) { read(t.address); if(stalled) return; }
+  if(next()) { write(t.address, data); if(stalled) return; }
 }
 
 void SPC700::instructionAbsoluteIndexedRead(fpb op, uint8_t &index) {
-  uint16_t address = fetch();
-  address |= fetch() << 8;
-  idle();
-  uint8_t data = read(address + index);
-  A = alu(A, data);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; idle(); }
+  if(next()) { t.data = read(t.address + index); if(stalled) return; }
+  A = alu(A, t.data);
 }
 
 void SPC700::instructionAbsoluteIndexedWrite(uint8_t &index) {
-  uint16_t address = fetch();
-  address |= fetch() << 8;
-  idle();
-  read(address + index);
-  write(address + index, A);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; idle(); }
+  if(next()) { read(t.address + index); if(stalled) return; }
+  if(next()) { write(t.address + index, A); if(stalled) return; }
 }
 
 void SPC700::instructionBranch(bool take) {
-  uint8_t data = fetch();
+  if(next()) { t.data = fetch(); if(stalled) return; }
   if(!take) return;
   idle();
   idle();
-  PC += (int8_t)data;
+  PC += (int8_t)t.data;
 }
 
 void SPC700::instructionBranchBit(uint8_t bit, bool match) {
   bit &= 0x07;
-  uint8_t address = fetch();
-  uint8_t data = load(address);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; idle(); }
+  if(next()) { t.operand = fetch(); if(stalled) return; }
+  if(bool(t.data & 1 << bit) != match) return;
   idle();
-  uint8_t displacement = fetch();
-  if(bool(data & 1 << bit) != match) return;
   idle();
-  idle();
-  PC += (int8_t)displacement;
+  PC += (int8_t)t.operand;
 }
 
 void SPC700::instructionBranchNotDirect() {
-  uint8_t address = fetch();
-  uint8_t data = load(address);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; idle(); }
+  if(next()) { t.operand = fetch(); if(stalled) return; }
+  if(A == t.data) return;
   idle();
-  uint8_t displacement = fetch();
-  if(A == data) return;
   idle();
-  idle();
-  PC += (int8_t)displacement;
+  PC += (int8_t)t.operand;
 }
 
 void SPC700::instructionBranchNotDirectDecrement() {
-  uint8_t address = fetch();
-  uint8_t data = load(address);
-  store(address, --data);
-  uint8_t displacement = fetch();
-  if(data == 0) return;
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; t.data = (uint8_t)(t.data - 1); }
+  if(next()) { store(t.address, t.data); if(stalled) return; }
+  if(next()) { t.operand = fetch(); if(stalled) return; }
+  if(t.data == 0) return;
   idle();
   idle();
-  PC += (int8_t)displacement;
+  PC += (int8_t)t.operand;
 }
 
 void SPC700::instructionBranchNotDirectIndexed(uint8_t &index) {
-  uint8_t address = fetch();
-  idle();
-  uint8_t data = load(address + index);
-  idle();
-  uint8_t displacement = fetch();
-  if(A == data) return;
+  if(next()) { t.address = fetch(); if(stalled) return; idle(); }
+  if(next()) { t.data = load(t.address + index); if(stalled) return; idle(); }
+  if(next()) { t.operand = fetch(); if(stalled) return; }
+  if(A == t.data) return;
   idle();
   idle();
-  PC += (int8_t)displacement;
+  PC += (int8_t)t.operand;
 }
 
 void SPC700::instructionBranchNotYDecrement() {
-  read(PC);
-  idle();
-  uint8_t displacement = fetch();
+  if(next()) { read(PC); if(stalled) return; idle(); }
+  if(next()) { t.operand = fetch(); if(stalled) return; }
   if(--Y == 0) return;
   idle();
   idle();
-  PC += (int8_t)displacement;
+  PC += (int8_t)t.operand;
 }
 
 void SPC700::instructionBreak() {
-  read(PC);
-  push(PC >> 8);
-  push(PC >> 0);
-  push(P);
-  idle();
-  uint16_t address = read(0xffde + 0);
-  address |= read(0xffde + 1) << 8;
-  PC = address;
+  if(next()) { read(PC); if(stalled) return; }
+  if(next()) { push(PC >> 8); if(stalled) return; }
+  if(next()) { push(PC >> 0); if(stalled) return; }
+  if(next()) { push(P); if(stalled) return; idle(); }
+  if(next()) { t.address = read(0xffde + 0); if(stalled) return; }
+  if(next()) { t.address |= read(0xffde + 1) << 8; if(stalled) return; }
+  PC = t.address;
   IF = 0;
   BF = 1;
 }
 
 void SPC700::instructionCallAbsolute() {
-  uint16_t address = fetch();
-  address |= fetch() << 8;
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; idle(); }
+  if(next()) { push(PC >> 8); if(stalled) return; }
+  if(next()) { push(PC >> 0); if(stalled) return; }
   idle();
-  push(PC >> 8);
-  push(PC >> 0);
   idle();
-  idle();
-  PC = address;
+  PC = t.address;
 }
 
 void SPC700::instructionCallPage() {
-  uint8_t address = fetch();
+  if(next()) { t.address = fetch(); if(stalled) return; idle(); }
+  if(next()) { push(PC >> 8); if(stalled) return; }
+  if(next()) { push(PC >> 0); if(stalled) return; }
   idle();
-  push(PC >> 8);
-  push(PC >> 0);
-  idle();
-  PC = 0xff00 | address;
+  PC = 0xff00 | t.address;
 }
 
 void SPC700::instructionCallTable(uint8_t vector) {
   vector &= 0x0f;
-  read(PC);
-  idle();
-  push(PC >> 8);
-  push(PC >> 0);
-  idle();
   uint16_t address = 0xffde - (vector << 1);
-  uint16_t pc = read(address + 0);
-  pc |= read(address + 1) << 8;
-  PC = pc;
+  if(next()) { read(PC); if(stalled) return; idle(); }
+  if(next()) { push(PC >> 8); if(stalled) return; }
+  if(next()) { push(PC >> 0); if(stalled) return; idle(); }
+  if(next()) { t.data = read(address + 0); if(stalled) return; }
+  if(next()) { t.data |= read(address + 1) << 8; if(stalled) return; }
+  PC = t.data;
 }
 
 void SPC700::instructionComplementCarry() {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   idle();
   CF = !CF;
 }
 
 void SPC700::instructionDecimalAdjustAdd() {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   idle();
   if(CF || A > 0x99) {
     A += 0x60;
@@ -415,7 +426,7 @@ void SPC700::instructionDecimalAdjustAdd() {
 }
 
 void SPC700::instructionDecimalAdjustSub() {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   idle();
   if(!CF || A > 0x99) {
     A -= 0x60;
@@ -429,126 +440,120 @@ void SPC700::instructionDecimalAdjustSub() {
 }
 
 void SPC700::instructionDirectRead(fpb op, uint8_t &target) {
-  uint8_t address = fetch();
-  uint8_t data = load(address);
-  target = alu(target, data);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; }
+  target = alu(target, t.data);
 }
 
 void SPC700::instructionDirectModify(fps op) {
-  uint8_t address = fetch();
-  uint8_t data = load(address);
-  store(address, alu(data));
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; t.data = alu(t.data); }
+  if(next()) { store(t.address, t.data); if(stalled) return; }
 }
 
 void SPC700::instructionDirectWrite(uint8_t &data) {
-  uint8_t address = fetch();
-  load(address);
-  store(address, data);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { load(t.address); if(stalled) return; }
+  if(next()) { store(t.address, data); if(stalled) return; }
 }
 
 void SPC700::instructionDirectDirectCompare(fpb op) {
-  uint8_t source = fetch();
-  uint8_t rhs = load(source);
-  uint8_t target = fetch();
-  uint8_t lhs = load(target);
-  lhs = alu(lhs, rhs);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.operand = load(t.address); if(stalled) return; }
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; }
+  alu(t.data, t.operand);
   idle();
 }
 
 void SPC700::instructionDirectDirectModify(fpb op) {
-  uint8_t source = fetch();
-  uint8_t rhs = load(source);
-  uint8_t target = fetch();
-  uint8_t lhs = load(target);
-  lhs = alu(lhs, rhs);
-  store(target, lhs);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.operand = load(t.address); if(stalled) return; }
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; t.data = alu(t.data, t.operand); }
+  if(next()) { store(t.address, t.data); if(stalled) return; }
 }
 
 void SPC700::instructionDirectDirectWrite() {
-  uint8_t source = fetch();
-  uint8_t data = load(source);
-  uint8_t target = fetch();
-  store(target, data);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; }
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { store(t.address, t.data); if(stalled) return; }
 }
 
 void SPC700::instructionDirectImmediateCompare(fpb op) {
-  uint8_t immediate = fetch();
-  uint8_t address = fetch();
-  uint8_t data = load(address);
-  data = alu(data, immediate);
+  if(next()) { t.operand = fetch(); if(stalled) return; }
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; }
+  alu(t.data, t.operand);
   idle();
 }
 
 void SPC700::instructionDirectImmediateModify(fpb op) {
-  uint8_t immediate = fetch();
-  uint8_t address = fetch();
-  uint8_t data = load(address);
-  data = alu(data, immediate);
-  store(address, data);
+  if(next()) { t.operand = fetch(); if(stalled) return; }
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address); if(stalled) return; t.data = alu(t.data, t.operand); }
+  if(next()) { store(t.address, t.data); if(stalled) return; }
 }
 
 void SPC700::instructionDirectImmediateWrite() {
-  uint8_t immediate = fetch();
-  uint8_t address = fetch();
-  load(address);
-  store(address, immediate);
+  if(next()) { t.operand = fetch(); if(stalled) return; }
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { load(t.address); if(stalled) return; }
+  if(next()) { store(t.address, t.operand); if(stalled) return; }
 }
 
 void SPC700::instructionDirectCompareWord(fpw op) {
-  uint8_t address = fetch();
-  uint16_t data = load(address + 0);
-  data |= load(address + 1) << 8;
-  YA = alu(YA, data);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address + 0); if(stalled) return; }
+  if(next()) { t.data |= load(t.address + 1) << 8; if(stalled) return; }
+  YA = alu(YA, t.data);
 }
 
 void SPC700::instructionDirectReadWord(fpw op) {
-  uint8_t address = fetch();
-  uint16_t data = load(address + 0);
-  idle();
-  data |= load(address + 1) << 8;
-  YA = alu(YA, data);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address + 0); if(stalled) return; idle(); }
+  if(next()) { t.data |= load(t.address + 1) << 8; if(stalled) return; }
+  YA = alu(YA, t.data);
 }
 
 void SPC700::instructionDirectModifyWord(int adjust) {
-  uint8_t address = fetch();
-  uint16_t data = load(address + 0) + adjust;
-  store(address + 0, data >> 0);
-  data += load(address + 1) << 8;
-  store(address + 1, data >> 8);
-  ZF = data == 0;
-  NF = data & 0x8000;
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.data = load(t.address + 0); if(stalled) return; t.data += adjust; }
+  if(next()) { store(t.address + 0, t.data >> 0); if(stalled) return; }
+  if(next()) { t.data += load(t.address + 1) << 8; if(stalled) return; }
+  if(next()) { store(t.address + 1, t.data >> 8); if(stalled) return; }
+  ZF = t.data == 0;
+  NF = t.data & 0x8000;
 }
 
 void SPC700::instructionDirectWriteWord() {
-  uint8_t address = fetch();
-  load(address + 0);
-  store(address + 0, A);
-  store(address + 1, Y);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { load(t.address + 0); if(stalled) return; }
+  if(next()) { store(t.address + 0, A); if(stalled) return; }
+  if(next()) { store(t.address + 1, Y); if(stalled) return; }
 }
 
 void SPC700::instructionDirectIndexedRead(fpb op, uint8_t &target, uint8_t &index) {
-  uint8_t address = fetch();
-  idle();
-  uint8_t data = load(address + index);
-  target = alu(target, data);
+  if(next()) { t.address = fetch(); if(stalled) return; idle(); }
+  if(next()) { t.data = load(t.address + index); if(stalled) return; }
+  target = alu(target, t.data);
 }
 
 void SPC700::instructionDirectIndexedModify(fps op, uint8_t &index) {
-  uint8_t address = fetch();
-  idle();
-  uint8_t data = load(address + index);
-  store(address + index, alu(data));
+  if(next()) { t.address = fetch(); if(stalled) return; idle(); }
+  if(next()) { t.data = load(t.address + index); if(stalled) return; t.data = alu(t.data); }
+  if(next()) { store(t.address + index, t.data); if(stalled) return; }
 }
 
 void SPC700::instructionDirectIndexedWrite(uint8_t &data, uint8_t &index) {
-  uint8_t address = fetch();
-  idle();
-  load(address + index);
-  store(address + index, data);
+  if(next()) { t.address = fetch(); if(stalled) return; idle(); }
+  if(next()) { load(t.address + index); if(stalled) return; }
+  if(next()) { store(t.address + index, data); if(stalled) return; }
 }
 
 void SPC700::instructionDivide() {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   idle();
   idle();
   idle();
@@ -579,7 +584,7 @@ void SPC700::instructionDivide() {
 }
 
 void SPC700::instructionExchangeNibble() {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   idle();
   idle();
   idle();
@@ -589,116 +594,110 @@ void SPC700::instructionExchangeNibble() {
 }
 
 void SPC700::instructionFlagSet(bool& flag, bool value) {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   if(&flag == &IF) idle();
   flag = value;
 }
 
 void SPC700::instructionImmediateRead(fpb op, uint8_t &target) {
-  uint8_t data = fetch();
-  target = alu(target, data);
+  if(next()) { t.data = fetch(); if(stalled) return; }
+  target = alu(target, t.data);
 }
 
 void SPC700::instructionImpliedModify(fps op, uint8_t &target) {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   target = alu(target);
 }
 
 void SPC700::instructionIndexedIndirectRead(fpb op, uint8_t &index) {
-  uint8_t indirect = fetch();
-  idle();
-  uint16_t address = load(indirect + index + 0);
-  address |= load(indirect + index + 1) << 8;
-  uint8_t data = read(address);
-  A = alu(A, data);
+  if(next()) { t.operand = fetch(); if(stalled) return; idle(); }
+  if(next()) { t.address = load(t.operand + index + 0); if(stalled) return; }
+  if(next()) { t.address |= load(t.operand + index + 1) << 8; if(stalled) return; }
+  if(next()) { t.data = read(t.address); if(stalled) return; }
+  A = alu(A, t.data);
 }
 
 void SPC700::instructionIndexedIndirectWrite(uint8_t &data, uint8_t &index) {
-  uint8_t indirect = fetch();
-  idle();
-  uint16_t address = load(indirect + index + 0);
-  address |= load(indirect + index + 1) << 8;
-  read(address);
-  write(address, data);
+  if(next()) { t.operand = fetch(); if(stalled) return; idle(); }
+  if(next()) { t.address = load(t.operand + index + 0); if(stalled) return; }
+  if(next()) { t.address |= load(t.operand + index + 1) << 8; if(stalled) return; }
+  if(next()) { read(t.address); if(stalled) return; }
+  if(next()) { write(t.address, data); if(stalled) return; }
 }
 
 void SPC700::instructionIndirectIndexedRead(fpb op, uint8_t &index) {
-  uint8_t indirect = fetch();
-  uint16_t address = load(indirect + 0);
-  address |= load(indirect + 1) << 8;
-  idle();
-  uint8_t data = read(address + index);
-  A = alu(A, data);
+  if(next()) { t.operand = fetch(); if(stalled) return; }
+  if(next()) { t.address = load(t.operand + 0); if(stalled) return; }
+  if(next()) { t.address |= load(t.operand + 1) << 8; if(stalled) return; idle(); }
+  if(next()) { t.data = read(t.address + index); if(stalled) return; }
+  A = alu(A, t.data);
 }
 
 void SPC700::instructionIndirectIndexedWrite(uint8_t &data, uint8_t &index) {
-  uint8_t indirect = fetch();
-  uint16_t address = load(indirect + 0);
-  address |= load(indirect + 1) << 8;
-  idle();
-  read(address + index);
-  write(address + index, data);
+  if(next()) { t.operand = fetch(); if(stalled) return; }
+  if(next()) { t.address = load(t.operand + 0); if(stalled) return; }
+  if(next()) { t.address |= load(t.operand + 1) << 8; if(stalled) return; idle(); }
+  if(next()) { read(t.address + index); if(stalled) return; }
+  if(next()) { write(t.address + index, data); if(stalled) return; }
 }
 
 void SPC700::instructionIndirectXRead(fpb op) {
-  read(PC);
-  uint8_t data = load(X);
-  A = alu(A, data);
+  if(next()) { read(PC); if(stalled) return; }
+  if(next()) { t.data = load(X); if(stalled) return; }
+  A = alu(A, t.data);
 }
 
 void SPC700::instructionIndirectXWrite(uint8_t &data) {
-  read(PC);
-  load(X);
-  store(X, data);
+  if(next()) { read(PC); if(stalled) return; }
+  if(next()) { load(X); if(stalled) return; }
+  if(next()) { store(X, data); if(stalled) return; }
 }
 
 void SPC700::instructionIndirectXIncrementRead(uint8_t &data) {
-  read(PC);
-  data = load(X++);
+  if(next()) { read(PC); if(stalled) return; }
+  if(next()) { t.data = load(X); if(stalled) return; X++; }
+  data = t.data;
   idle();  //quirk: consumes extra idle cycle compared to most read instructions
   ZF = data == 0;
   NF = data & 0x80;
 }
 
 void SPC700::instructionIndirectXIncrementWrite(uint8_t &data) {
-  read(PC);
-  idle();  //quirk: not a read cycle as with most write instructions
-  store(X++, data);
+  if(next()) { read(PC); if(stalled) return; idle(); }  //quirk: idle, not the read cycle of most writes
+  if(next()) { store(X, data); if(stalled) return; X++; }
 }
 
 void SPC700::instructionIndirectXCompareIndirectY(fpb op) {
-  read(PC);
-  uint8_t rhs = load(Y);
-  uint8_t lhs = load(X);
-  lhs = alu(lhs, rhs);
+  if(next()) { read(PC); if(stalled) return; }
+  if(next()) { t.operand = load(Y); if(stalled) return; }
+  if(next()) { t.data = load(X); if(stalled) return; }
+  alu(t.data, t.operand);
   idle();
 }
 
 void SPC700::instructionIndirectXWriteIndirectY(fpb op) {
-  read(PC);
-  uint8_t rhs = load(Y);
-  uint8_t lhs = load(X);
-  lhs = alu(lhs, rhs);
-  store(X, lhs);
+  if(next()) { read(PC); if(stalled) return; }
+  if(next()) { t.operand = load(Y); if(stalled) return; }
+  if(next()) { t.data = load(X); if(stalled) return; t.data = alu(t.data, t.operand); }
+  if(next()) { store(X, t.data); if(stalled) return; }
 }
 
 void SPC700::instructionJumpAbsolute() {
-  uint16_t address = fetch();
-  address |= fetch() << 8;
-  PC = address;
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; }
+  PC = t.address;
 }
 
 void SPC700::instructionJumpIndirectX() {
-  uint16_t address = fetch();
-  address |= fetch() << 8;
-  idle();
-  uint16_t pc = read(address + X + 0);
-  pc |= read(address + X + 1) << 8;
-  PC = pc;
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; idle(); }
+  if(next()) { t.data = read(t.address + X + 0); if(stalled) return; }
+  if(next()) { t.data |= read(t.address + X + 1) << 8; if(stalled) return; }
+  PC = t.data;
 }
 
 void SPC700::instructionMultiply() {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   idle();
   idle();
   idle();
@@ -715,86 +714,85 @@ void SPC700::instructionMultiply() {
 }
 
 void SPC700::instructionNoOperation() {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
 }
 
 void SPC700::instructionOverflowClear() {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   HF = 0;
   VF = 0;
 }
 
 void SPC700::instructionPull(uint8_t &data) {
-  read(PC);
-  idle();
-  data = pull();
+  if(next()) { read(PC); if(stalled) return; idle(); }
+  if(next()) { t.data = pull(); if(stalled) return; }
+  data = t.data;
 }
 
 void SPC700::instructionPullP() {
-  read(PC);
-  idle();
-  P = pull();
+  if(next()) { read(PC); if(stalled) return; idle(); }
+  if(next()) { t.data = pull(); if(stalled) return; }
+  P = t.data;
 }
 
 void SPC700::instructionPush(uint8_t data) {
-  read(PC);
-  push(data);
+  if(next()) { read(PC); if(stalled) return; }
+  if(next()) { push(data); if(stalled) return; }
   idle();
 }
 
 void SPC700::instructionReturnInterrupt() {
-  read(PC);
-  idle();
-  P = pull();
-  uint16_t address = pull();
-  address |= pull() << 8;
-  PC = address;
+  if(next()) { read(PC); if(stalled) return; idle(); }
+  if(next()) { t.data = pull(); if(stalled) return; P = t.data; }
+  if(next()) { t.address = pull(); if(stalled) return; }
+  if(next()) { t.address |= pull() << 8; if(stalled) return; }
+  PC = t.address;
 }
 
 void SPC700::instructionReturnSubroutine() {
-  read(PC);
-  idle();
-  uint16_t address = pull();
-  address |= pull() << 8;
-  PC = address;
+  if(next()) { read(PC); if(stalled) return; idle(); }
+  if(next()) { t.address = pull(); if(stalled) return; }
+  if(next()) { t.address |= pull() << 8; if(stalled) return; }
+  PC = t.address;
 }
 
+//stopped until reset: each call is one cycle of the loop
 void SPC700::instructionStop() {
+  if(next()) { read(PC); if(stalled) return; }
+  idle();
   r.stop = true;
-  while(r.stop && !synchronizing()) {
-    read(PC);
-    idle();
-  }
 }
 
 void SPC700::instructionTestSetBitsAbsolute(bool set) {
-  uint16_t address = fetch();
-  address |= fetch() << 8;
-  uint8_t data = read(address);
-  ZF = (A - data) == 0;
-  NF = (A - data) & 0x80;
-  read(address);
-  write(address, set ? data | A : data & ~A);
+  if(next()) { t.address = fetch(); if(stalled) return; }
+  if(next()) { t.address |= fetch() << 8; if(stalled) return; }
+  if(next()) {
+    t.data = read(t.address); if(stalled) return;
+    ZF = (A - t.data) == 0;
+    NF = (A - t.data) & 0x80;
+  }
+  if(next()) { read(t.address); if(stalled) return; }
+  if(next()) { write(t.address, set ? t.data | A : t.data & ~A); if(stalled) return; }
 }
 
 void SPC700::instructionTransfer(uint8_t &from, uint8_t &to) {
-  read(PC);
+  if(next()) { read(PC); if(stalled) return; }
   to = from;
   if(&to == &S) return;
   ZF = to == 0;
   NF = to & 0x80;
 }
 
+//sleeping until reset: each call is one cycle of the loop
 void SPC700::instructionWait() {
+  if(next()) { read(PC); if(stalled) return; }
+  idle();
   r.wait = true;
-  while(r.wait && !synchronizing()) {
-    read(PC);
-    idle();
-  }
 }
 
 void SPC700::instruction() {
-  switch(fetch()) {
+  if(next()) { t.opcode = fetch(); if(stalled) return; }
+  switch(t.opcode) {
     case 0x00: return instructionNoOperation();
     case 0x01: return instructionCallTable(0);
     case 0x02: return instructionAbsoluteBitSet(0, true);
@@ -1070,6 +1068,14 @@ void SPC700::serialize(serializer& s) {
 
   s.integer(r.wait);
   s.integer(r.stop);
+
+  if(s.version >= 0x00020104) {
+    s.integer(t.opcode);
+    s.integer(t.step);
+    s.integer(t.operand);
+    s.integer(t.address);
+    s.integer(t.data);
+  }
 }
 
 void SPC700::power() {
@@ -1081,6 +1087,9 @@ void SPC700::power() {
 
   r.wait = false;
   r.stop = false;
+
+  t = {};
+  stalled = false;
 }
 
 #undef PC

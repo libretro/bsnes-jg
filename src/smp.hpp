@@ -27,13 +27,11 @@ namespace SuperFamicom {
 //Sony CXP1100Q-1
 
 struct SMP : Processor::SPC700, Thread {
-  inline bool synchronizing() const override;
   inline bool raise(bool&, bool);
 
   uint8_t portRead(uint8_t) const;
   void portWrite(uint8_t, uint8_t);
 
-  void synchronizeCPU();
   void synchronizeDSP();
   void main();
   bool load();
@@ -79,6 +77,18 @@ private:
     uint8_t aux4 = 0;
     uint8_t aux5 = 0;
   } io;
+
+  //an access stalls where the SMP has to wait for the CPU: at a CPU I/O port
+  //while ahead of it, or once far ahead of it. how far the access had got
+  struct Phase { enum : unsigned {
+    None,
+    Waited,  //its wait is done
+    Read,    //a port read with both waits done: it returns held
+  };};
+  uint8_t phase;
+  uint8_t held;
+
+  inline void stall(unsigned);
 
   inline uint8_t readRAM(uint16_t);
   inline void writeRAM(uint16_t, uint8_t);
