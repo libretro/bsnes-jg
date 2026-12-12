@@ -183,6 +183,11 @@ SameBoy (Expat)
   Copyright (c) 2015-2025 Lior Halphon
   See deps/gb/LICENSE (https://github.com/LIJI32/SameBoy)
 
+snes_ntsc (LGPL-2.1-or-later)
+  Copyright (C) 2006-2007 Shay Green
+  Copyright (C) 2026 Rupert Carmichael
+  See deps/snes_ntsc/LICENSE (https://www.slack.net/~ant/libs/ntsc.html)
+
 snes_spc (LGPL-2.1-or-later)
   Copyright (C) 2007 Shay Green.
   See deps/snes_spc/license.txt (https://slack.net/~ant/libs/audio.html)
