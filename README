@@ -11,6 +11,7 @@ This is a fork of bsnes v115. Many changes have been made post-fork:
  - Removal of accuracy-reducing hacks and unnecessary code
  - Significant increase in standards compliance
  - Translation to the C++ Standard Library (ISO C++11)
+ - Deterministic states and improved architecture portability (removed libco)
 
 This repository lives at https://gitlab.com/jgemu/bsnes
 
