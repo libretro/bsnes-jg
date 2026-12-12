@@ -18,7 +18,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//ARMv4 (ARM7TDMI)
+//ARMv4 (ARM7TDMI), ARM state only: the ARM DSP never runs THUMB code
 
 #pragma once
 
@@ -80,7 +80,6 @@ struct ARM7TDMI {
   void instruction();
   void exception(unsigned, uint32_t);
   void armInitialize();
-  void thumbInitialize();
 
   void armALU(uint8_t, uint8_t, uint8_t, uint32_t);
   void armMoveToStatus(uint8_t, uint8_t, uint32_t);
@@ -105,30 +104,6 @@ struct ARM7TDMI {
   void armInstructionMultiplyLong(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t);
   void armInstructionSoftwareInterrupt(uint32_t);
   void armInstructionUndefined();
-
-  void thumbInstructionALU(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionALUExtended(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionAddRegister(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionAdjustImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionAdjustRegister(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionAdjustStack(uint8_t, uint8_t);
-  void thumbInstructionBranchExchange(uint8_t);
-  void thumbInstructionBranchFarPrefix(uint16_t);
-  void thumbInstructionBranchFarSuffix(uint16_t);
-  void thumbInstructionBranchNear(uint16_t);
-  void thumbInstructionBranchTest(int8_t, uint8_t);
-  void thumbInstructionImmediate(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionLoadLiteral(uint8_t, uint8_t);
-  void thumbInstructionMoveByteImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveHalfImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveMultiple(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveRegisterOffset(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveStack(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveWordImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionShiftImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionSoftwareInterrupt(uint8_t);
-  void thumbInstructionStackMultiple(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionUndefined();
 
   void serialize(serializer&);
 
@@ -205,7 +180,6 @@ struct ARM7TDMI {
     struct Instruction {
       uint32_t address;
       uint32_t instruction;
-      bool thumb;  //not used by fetch stage
     };
 
     uint8_t reload = 1;
@@ -220,7 +194,6 @@ struct ARM7TDMI {
   bool irq;
 
   std::function<void (uint32_t opcode)> armInstruction[4096];
-  std::function<void ()> thumbInstruction[65536];
 
   uint32_t _pc;
 };
