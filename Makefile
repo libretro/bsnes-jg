@@ -81,7 +81,6 @@ CSRCS := deps/gb/apu.c \
 	deps/gb/timing.c \
 	deps/gb/workboy.c \
 	deps/libco/libco.c \
-	deps/snes_ntsc/snes_ntsc.c \
 	deps/snes_spc/spc_dsp.c
 
 CXXSRCS := deps/byuuML/byuuML.cpp \
@@ -143,7 +142,8 @@ CXXSRCS := deps/byuuML/byuuML.cpp \
 
 BINSRCS := $(EXAMPLE)/example.cpp
 
-JGSRCS := jg.cpp
+JGSRCS := deps/snes_ntsc/snes_ntsc.c \
+	jg.cpp
 
 # Assets
 DATA_BASE := Database/boards.bml \
