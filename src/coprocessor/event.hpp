@@ -40,7 +40,6 @@ namespace SuperFamicom {
 //As such, our only option is very basic high-level emulation, provided here.
 
 struct Event : Thread {
-  void synchronizeCPU();
   void main();
   void step(unsigned);
   void unload();

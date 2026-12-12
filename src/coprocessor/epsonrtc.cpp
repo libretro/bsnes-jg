@@ -448,15 +448,8 @@ void EpsonRTC::serialize(serializer& s) {
 
 EpsonRTC epsonrtc;
 
-void EpsonRTC::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    epsonrtc.main();
-  }
+static void Run() {
+  epsonrtc.main();
 }
 
 void EpsonRTC::main() {
@@ -475,7 +468,6 @@ void EpsonRTC::main() {
   }
 
   step(1);
-  synchronizeCPU();
 }
 
 void EpsonRTC::step(unsigned time) {
@@ -528,7 +520,7 @@ void EpsonRTC::unload() {
 }
 
 void EpsonRTC::power() {
-  create(Enter, 32768 * 64);
+  attach(Run, 32768 * 64);
 
   clocks = 0;
   seconds = 0;

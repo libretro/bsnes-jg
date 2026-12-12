@@ -28,13 +28,10 @@ struct SPC7110 : Thread {
   SPC7110();
   ~SPC7110();
 
-  void synchronizeCPU();
   void main();
   void step(unsigned);
   void unload();
   void power();
-
-  void addClocks(unsigned);
 
   uint8_t read(unsigned, uint8_t);
   void write(unsigned, uint8_t);
@@ -131,6 +128,10 @@ private:
 
   bool mulPending;
   bool divPending;
+
+  //operation waiting for its clocks to elapse before completing
+  struct Busy { enum : unsigned { None, DCU, Multiply, Divide }; };
+  uint8_t busy;
 
   //memory control unit
   uint8_t r4830;  //bank 0 mapping + SRAM write enable

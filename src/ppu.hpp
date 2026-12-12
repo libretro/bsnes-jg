@@ -94,11 +94,12 @@ struct PPU : Thread, PPUcounter {
   void setCallback(void*, void (*)(const void*, unsigned, unsigned, unsigned));
   void (*videoFrame)(const void*, unsigned, unsigned, unsigned);
 
-  alwaysinline void synchronizeCPU();
   bool load();
   void power(bool);
 
-  alwaysinline void main();
+  void main();
+  void beginScanline();
+  bool cycles();
   void cycleObjectEvaluate();
   template<unsigned Cycle> void cycleBackgroundFetch();
   void cycleMode7Latch();
@@ -107,7 +108,7 @@ struct PPU : Thread, PPUcounter {
   void cycleBackgroundAbove();
   void cycleRenderPixel();
   template<unsigned> void cycle();
-  template<unsigned Fetch> alwaysinline void cycleGroup8();
+  template<unsigned Fetch> alwaysinline bool cycleGroup8(unsigned);
 
   void latchCounters(unsigned, unsigned);
   void latchCounters();
@@ -127,8 +128,7 @@ struct PPU : Thread, PPUcounter {
   void *udata;
 
 private:
-  inline void step();
-  inline void step(unsigned);
+  alwaysinline void step();
 
   inline uint16_t addressVRAM() const;
   inline uint16_t readVRAM();
@@ -370,7 +370,8 @@ private:
     void scanline();
     void evaluate(uint8_t);
     void run();
-    void fetch();
+    bool fetch();
+    void beginItem(const OAM::Object&);
     void power();
 
     bool onScanline(PPU::OAM::Object&);
@@ -424,6 +425,23 @@ private:
       Item item[2][32];
       Tile tile[2][34];
     } t;
+
+    //fetch() can stop at any 2-clock step to let the CPU catch up: where it
+    //stopped, and the values the current sprite's tiles are fetched with
+    struct FetchState {
+      enum : unsigned { Items, Tiles, Read, Done };
+      uint8_t stage;
+      uint8_t items;  //sprites still to examine; the current one is items
+      uint8_t tile;   //tile of the current sprite
+      uint8_t steps;  //2-clock steps to run before carrying on
+      uint8_t width;
+      uint16_t x;
+      uint8_t y;
+      uint16_t tiledataAddress;
+      uint8_t chrx;
+      uint8_t chry;
+      uint16_t address;  //tile data address, for the second read
+    } fetchState;
 
     struct Output {
       struct Pixel {

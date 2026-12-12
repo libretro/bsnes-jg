@@ -24,7 +24,6 @@
 
 #include "expansion.hpp"
 
-//#include "21fx.hpp"
 #include "satellaview.hpp"
 
 namespace SuperFamicom {

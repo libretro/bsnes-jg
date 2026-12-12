@@ -854,11 +854,14 @@ void jg_set_cb_log(jg_cb_log_t func) {
 
 #if JG_VERSION_NUMBER >= 10100
 void jg_set_cb_rumble(jg_cb_rumble_t func, void *ud) {
+    (void)jg_cb_rumble;
+    (void)udata_rumble;
     jg_cb_rumble = func;
     udata_rumble = ud;
 }
 #else
 void jg_set_cb_rumble(jg_cb_rumble_t func) {
+    (void)jg_cb_rumble;
     jg_cb_rumble = func;
 }
 #endif

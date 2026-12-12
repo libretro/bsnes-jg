@@ -27,7 +27,6 @@ namespace SuperFamicom {
 struct MSU1 : Thread {
   void setOpenMsuCallback(void*, bool (*)(void*, std::string, std::istream**));
 
-  void synchronizeCPU();
   void main();
   void step(unsigned);
   void unload();

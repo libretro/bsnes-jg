@@ -38,7 +38,6 @@ struct WDC65816 {
   virtual void lastCycle() = 0;
   virtual bool interruptPending() const = 0;
   virtual void interrupt();
-  virtual bool synchronizing() const = 0;
 
   inline bool irq() const { return r.irq; }
   inline void irq(bool line) { r.irq = line; }
@@ -277,6 +276,21 @@ struct WDC65816 {
     r24 v;  //temporary register
     r24 w;  //temporary register
   } r;
+
+  //the SA-1 stops at any step when it has caught up with the CPU: stalled is
+  //set and everything returns. run again, an instruction skips the parts it
+  //had finished, which it counts with next(), and resuming is set until the
+  //access that stalled has finished. the CPU never stalls
+  struct Temporaries {
+    uint8_t step;    //parts the instruction finished before it stalled
+    uint8_t calls;   //parts reached by the current run
+    uint8_t opcode;
+    bool pending;    //an idle cycle of WAI or STP stalled
+  } in;
+  bool stalled = false;
+  bool resuming = false;
+
+  inline bool next() { return in.calls++ >= in.step; }
 };
 
 WDC65816::r16& WDC65816::r16::operator=(unsigned data) {

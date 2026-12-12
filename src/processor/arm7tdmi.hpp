@@ -18,7 +18,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//ARMv4 (ARM7TDMI)
+//ARMv4 (ARM7TDMI), ARM state only: the ARM DSP never runs THUMB code
 
 #pragma once
 
@@ -60,6 +60,7 @@ struct ARM7TDMI {
   inline bool exception() const;
 
   void idle();
+  void idles();
   uint32_t read(unsigned, uint32_t);
   uint32_t load(unsigned, uint32_t);
   void write(unsigned, uint32_t, uint32_t);
@@ -70,7 +71,6 @@ struct ARM7TDMI {
   uint32_t BIT(uint32_t);
   uint32_t LSL(uint32_t, uint8_t);
   uint32_t LSR(uint32_t, uint8_t);
-  uint32_t MUL(uint32_t, uint32_t, uint32_t);
   uint32_t ROR(uint32_t, uint8_t);
   uint32_t RRX(uint32_t);
   uint32_t SUB(uint32_t, uint32_t, bool);
@@ -80,7 +80,6 @@ struct ARM7TDMI {
   void instruction();
   void exception(unsigned, uint32_t);
   void armInitialize();
-  void thumbInitialize();
 
   void armALU(uint8_t, uint8_t, uint8_t, uint32_t);
   void armMoveToStatus(uint8_t, uint8_t, uint32_t);
@@ -105,30 +104,6 @@ struct ARM7TDMI {
   void armInstructionMultiplyLong(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t);
   void armInstructionSoftwareInterrupt(uint32_t);
   void armInstructionUndefined();
-
-  void thumbInstructionALU(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionALUExtended(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionAddRegister(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionAdjustImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionAdjustRegister(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionAdjustStack(uint8_t, uint8_t);
-  void thumbInstructionBranchExchange(uint8_t);
-  void thumbInstructionBranchFarPrefix(uint16_t);
-  void thumbInstructionBranchFarSuffix(uint16_t);
-  void thumbInstructionBranchNear(uint16_t);
-  void thumbInstructionBranchTest(int8_t, uint8_t);
-  void thumbInstructionImmediate(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionLoadLiteral(uint8_t, uint8_t);
-  void thumbInstructionMoveByteImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveHalfImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveMultiple(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveRegisterOffset(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveStack(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionMoveWordImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionShiftImmediate(uint8_t, uint8_t, uint8_t, uint8_t);
-  void thumbInstructionSoftwareInterrupt(uint8_t);
-  void thumbInstructionStackMultiple(uint8_t, uint8_t, uint8_t);
-  void thumbInstructionUndefined();
 
   void serialize(serializer&);
 
@@ -205,7 +180,6 @@ struct ARM7TDMI {
     struct Instruction {
       uint32_t address;
       uint32_t instruction;
-      bool thumb;  //not used by fetch stage
     };
 
     uint8_t reload = 1;
@@ -219,8 +193,27 @@ struct ARM7TDMI {
   bool carry;
   bool irq;
 
+  //anything that steps can stop there when the ARM has caught up with the
+  //CPU: stalled is set and everything returns. run again, an instruction
+  //skips the parts it had finished, which it counts with next()
+  struct Temporaries {
+    uint32_t address;  //of the next transfer of a block
+    uint32_t data;     //loaded
+    uint32_t offset;   //shifted register offset
+    uint8_t step;      //parts the instruction finished before it stalled
+    uint8_t calls;     //parts reached by the current run
+    uint8_t index;     //next register of a block, or idle cycles left
+    uint8_t mode;      //processor mode a block transfer began in
+    uint8_t access;    //sequential or not
+    bool reload;       //the pipeline was reloaded
+    bool skip;         //the instruction doesn't execute
+    bool usr;          //a block transfer uses the user registers
+  } in;
+  bool stalled;
+
+  inline bool next() { return in.calls++ >= in.step; }
+
   std::function<void (uint32_t opcode)> armInstruction[4096];
-  std::function<void ()> thumbInstruction[65536];
 
   uint32_t _pc;
 };

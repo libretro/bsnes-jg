@@ -50,9 +50,8 @@ struct ArmDSP : Processor::ARM7TDMI, Thread {
     uint8_t status() const;
   } bridge;
 
-  void synchronizeCPU();
+  static void Run();
   void unload();
-  void boot();
   void main();
 
   void step(unsigned) override;
@@ -74,6 +73,11 @@ struct ArmDSP : Processor::ARM7TDMI, Thread {
   uint8_t programROM[128 * 1024];
   uint8_t dataROM[32 * 1024];
   uint8_t programRAM[16 * 1024];
+
+private:
+  struct Task { enum : unsigned { Next, Hold, Boot, Execute }; };
+  uint8_t task;
+  bool stepped;
 };
 
 extern ArmDSP armdsp;

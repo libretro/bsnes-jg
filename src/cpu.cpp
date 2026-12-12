@@ -42,10 +42,6 @@ bool CPU::interruptPending() const {
   return status.interruptPending;
 }
 
-bool CPU::synchronizing() const {
-  return scheduler.synchronizing();
-}
-
 bool CPU::flip(bool& data, bool value) {
   return data != value ? (data = value, true) : false;
 }
@@ -77,14 +73,28 @@ void CPU::quirk() {
   init = true;
 }
 
+//the DMA and HDMA units can be stopped by the end of a frame at any step, and
+//carry on from there: each part below counts what it has done in progress,
+//and steps an action only once. a zero count means nothing is in progress
+
 void CPU::dmaRun() {
-  counter.dma += 8;
-  step<8,0>();
-  dmaEdge();
-  status.dmaTransferring = true;
-  for(Channel& channel : channels) channel.dmaRun();
-  status.dmaTransferring = false;
-  status.irqLock = true;
+  uint8_t& p = progress.dma;
+  if(p == 0) { counter.dma += 8; p = 1; }
+  if(p == 1) { step<8,0>(); if(stalled) return; p = 2; }
+  if(p == 2) {
+    dmaEdge(progress.edge[1]); if(stalled) return;
+    status.dmaTransferring = true;
+    progress.dmaChannel = 0;
+    p = 3;
+  }
+  if(p == 3) {
+    for(; progress.dmaChannel < 8; ++progress.dmaChannel) {
+      channels[progress.dmaChannel].dmaRun(); if(stalled) return;
+    }
+    status.dmaTransferring = false;
+    status.irqLock = true;
+    p = 0;
+  }
 }
 
 void CPU::hdmaReset() {
@@ -92,28 +102,36 @@ void CPU::hdmaReset() {
 }
 
 void CPU::hdmaSetup() {
-  counter.dma += 8;
-  step<8,0>();
-  for(Channel& channel : channels) channel.hdmaSetup();
-  status.irqLock = true;
+  uint8_t& p = progress.hdma;
+  if(p == 0) { counter.dma += 8; p = 1; }
+  if(p == 1) { step<8,0>(); if(stalled) return; progress.hdmaChannel = 0; p = 2; }
+  if(p == 2) {
+    for(; progress.hdmaChannel < 8; ++progress.hdmaChannel) {
+      channels[progress.hdmaChannel].hdmaSetup(); if(stalled) return;
+    }
+    status.irqLock = true;
+    p = 0;
+  }
 }
 
 void CPU::hdmaRun() {
-  counter.dma += 8;
-  step<8,0>();
-  for(Channel& channel : channels) channel.hdmaTransfer();
-  for(Channel& channel : channels) channel.hdmaAdvance();
-  status.irqLock = true;
-}
-
-template<unsigned Clocks, bool Synchronize>
-void CPU::Channel::step() {
-  cpu.counter.dma += Clocks;
-  cpu.step<Clocks, Synchronize>();
-}
-
-void CPU::Channel::edge() {
-  cpu.dmaEdge();
+  uint8_t& p = progress.hdma;
+  if(p == 0) { counter.dma += 8; p = 1; }
+  if(p == 1) { step<8,0>(); if(stalled) return; progress.hdmaChannel = 0; p = 2; }
+  if(p == 2) {
+    for(; progress.hdmaChannel < 8; ++progress.hdmaChannel) {
+      channels[progress.hdmaChannel].hdmaTransfer(); if(stalled) return;
+    }
+    progress.hdmaChannel = 0;
+    p = 3;
+  }
+  if(p == 3) {
+    for(; progress.hdmaChannel < 8; ++progress.hdmaChannel) {
+      channels[progress.hdmaChannel].hdmaAdvance(); if(stalled) return;
+    }
+    status.irqLock = true;
+    p = 0;
+  }
 }
 
 bool CPU::Channel::validA(uint32_t address) {
@@ -126,63 +144,79 @@ bool CPU::Channel::validA(uint32_t address) {
   return true;
 }
 
+//a step, the read, then a step
 uint8_t CPU::Channel::readA(uint32_t address) {
-  step<4,1>();
-  cpu.r.mdr = validA(address) ? bus.read(address, cpu.r.mdr) : (uint8_t)0x00;
-  step<4,1>();
+  uint8_t& p = cpu.progress.transfer;
+  if(p == 0) { cpu.counter.dma += 4; p = 1; }
+  if(p == 1) {
+    cpu.step<4,1>(); if(cpu.stalled) return 0;
+    cpu.r.mdr = validA(address) ? bus.read(address, cpu.r.mdr) : (uint8_t)0x00;
+    cpu.counter.dma += 4;
+    p = 2;
+  }
+  if(p == 2) { cpu.step<4,1>(); if(cpu.stalled) return 0; p = 0; }
   return cpu.r.mdr;
-}
-
-uint8_t CPU::Channel::readB(uint8_t address, bool valid) {
-  step<4,1>();
-  cpu.r.mdr = valid ? bus.read(0x2100 | address, cpu.r.mdr) : (uint8_t)0x00;
-  step<4,1>();
-  return cpu.r.mdr;
-}
-
-void CPU::Channel::writeA(uint32_t address, uint8_t data) {
-  if(validA(address)) bus.write(address, data);
-}
-
-void CPU::Channel::writeB(uint8_t address, uint8_t data, bool valid) {
-  if(valid) bus.write(0x2100 | address, data);
 }
 
 void CPU::Channel::transfer(uint32_t addressA, uint8_t index) {
-  uint8_t addressB = targetAddress;
-  switch(transferMode) {
-  case 1: case 5: addressB += (index & 1); break;
-  case 3: case 7: addressB += ((index & 2) >> 1); break;
-  case 4: addressB += index; break;
+  Progress& g = cpu.progress;
+  if(g.transfer == 0) {
+    uint8_t addressB = targetAddress;
+    switch(transferMode) {
+    case 1: case 5: addressB += (index & 1); break;
+    case 3: case 7: addressB += ((index & 2) >> 1); break;
+    case 4: addressB += index; break;
+    }
+
+    //transfers from WRAM to WRAM are invalid
+    g.valid = addressB != 0x80 || ((addressA & 0xfe0000) != 0x7e0000 && (addressA & 0x40e000) != 0x0000);
+    g.addressA = addressA;
+    g.addressB = addressB;
+    cpu.r.mar = addressA;
+    cpu.counter.dma += 4;
+    g.transfer = 1;
   }
-
-  //transfers from WRAM to WRAM are invalid
-  bool valid = addressB != 0x80 || ((addressA & 0xfe0000) != 0x7e0000 && (addressA & 0x40e000) != 0x0000);
-
-  cpu.r.mar = addressA;
-  if(direction == 0) {
-    uint8_t data = readA(addressA);
-    writeB(addressB, data, valid);
-  } else {
-    uint8_t data = readB(addressB, valid);
-    writeA(addressA, data);
+  if(g.transfer == 1) {
+    cpu.step<4,1>(); if(cpu.stalled) return;
+    if(direction == 0) {
+      cpu.r.mdr = validA(g.addressA) ? bus.read(g.addressA, cpu.r.mdr) : (uint8_t)0x00;
+    } else {
+      cpu.r.mdr = g.valid ? bus.read(0x2100 | g.addressB, cpu.r.mdr) : (uint8_t)0x00;
+    }
+    cpu.counter.dma += 4;
+    g.transfer = 2;
+  }
+  if(g.transfer == 2) {
+    cpu.step<4,1>(); if(cpu.stalled) return;
+    if(direction == 0) {
+      if(g.valid) bus.write(0x2100 | g.addressB, cpu.r.mdr);
+    } else {
+      if(validA(g.addressA)) bus.write(g.addressA, cpu.r.mdr);
+    }
+    g.transfer = 0;
   }
 }
 
 void CPU::Channel::dmaRun() {
-  if(!dmaEnable) return;
-
-  step<8,0>();
-  edge();
-
-  uint8_t index = 0;
-  do {
-    transfer(sourceBank << 16 | sourceAddress, index);
-    index = (index + 1) & 0x03;
-    if(!fixedTransfer) !reverseTransfer ? ++sourceAddress : --sourceAddress;
-    edge();
-  } while(dmaEnable && --transferSize);
-
+  Progress& g = cpu.progress;
+  uint8_t& p = g.dmaPart;
+  if(p == 0) {
+    if(!dmaEnable) return;
+    cpu.counter.dma += 8;
+    p = 1;
+  }
+  if(p == 1) { cpu.step<8,0>(); if(cpu.stalled) return; p = 2; }
+  if(p == 2) { cpu.dmaEdge(g.edge[1]); if(cpu.stalled) return; g.dmaIndex = 0; p = 3; }
+  while(p >= 3) {
+    if(p == 3) {
+      transfer(sourceBank << 16 | sourceAddress, g.dmaIndex); if(cpu.stalled) return;
+      g.dmaIndex = (g.dmaIndex + 1) & 0x03;
+      if(!fixedTransfer) !reverseTransfer ? ++sourceAddress : --sourceAddress;
+      p = 4;
+    }
+    cpu.dmaEdge(g.edge[1]); if(cpu.stalled) return;
+    p = dmaEnable && --transferSize ? 3 : 0;
+  }
   dmaEnable = false;
 }
 
@@ -205,138 +239,186 @@ void CPU::Channel::hdmaReset() {
 }
 
 void CPU::Channel::hdmaSetup() {
-  hdmaDoTransfer = true;  //note: needs hardware verification
-
-  if(hdmaEnable) {
+  uint8_t& p = cpu.progress.hdmaPart;
+  if(p == 0) {
+    hdmaDoTransfer = true;  //note: needs hardware verification
+    if(!hdmaEnable) return;
     dmaEnable = false;  //HDMA will stop active DMA mid-transfer
     hdmaAddress = sourceAddress;
     lineCounter = 0;
-    hdmaReload();
+    p = 1;
   }
+  hdmaReload(); if(cpu.stalled) return;
+  p = 0;
 }
 
+//the address of each read moves on once the read is done
 void CPU::Channel::hdmaReload() {
-  uint8_t data = readA(cpu.r.mar = sourceBank << 16 | hdmaAddress);
+  uint8_t& p = cpu.progress.reload;
+  if(p == 0) {
+    uint8_t data = readA(cpu.r.mar = sourceBank << 16 | hdmaAddress); if(cpu.stalled) return;
+    if((lineCounter & 0x7f) != 0) return;
 
-  if((lineCounter & 0x7f) == 0) {
     lineCounter = data;
     ++hdmaAddress;
 
     hdmaCompleted = lineCounter == 0;
     hdmaDoTransfer = !hdmaCompleted;
-
-    if(indirect) {
-      data = readA(cpu.r.mar = sourceBank << 16 | hdmaAddress++);
-      indirectAddress = data << 8 | 0x00;  //todo: should 0x00 be indirectAddress >> 8 ?
-      if(hdmaCompleted && hdmaFinished()) return;
-
-      data = readA(cpu.r.mar = sourceBank << 16 | hdmaAddress++);
-      indirectAddress = data << 8 | indirectAddress >> 8;
-    }
+    if(!indirect) return;
+    p = 1;
+  }
+  if(p == 1) {
+    uint8_t data = readA(cpu.r.mar = sourceBank << 16 | hdmaAddress); if(cpu.stalled) return;
+    ++hdmaAddress;
+    indirectAddress = data << 8 | 0x00;  //todo: should 0x00 be indirectAddress >> 8 ?
+    p = 0;
+    if(hdmaCompleted && hdmaFinished()) return;
+    p = 2;
+  }
+  if(p == 2) {
+    uint8_t data = readA(cpu.r.mar = sourceBank << 16 | hdmaAddress); if(cpu.stalled) return;
+    ++hdmaAddress;
+    indirectAddress = data << 8 | indirectAddress >> 8;
+    p = 0;
   }
 }
 
 void CPU::Channel::hdmaTransfer() {
-  if(hdmaActive()) {
+  Progress& g = cpu.progress;
+  uint8_t& p = g.hdmaPart;
+  if(p == 0) {
+    if(!hdmaActive()) return;
     dmaEnable = false;  //HDMA will stop active DMA mid-transfer
-    if(hdmaDoTransfer) {
-      for(uint8_t index = 0; index < dmaLengths[transferMode]; ++index) {
-        uint32_t address = !indirect ? sourceBank << 16 | hdmaAddress++ : indirectBank << 16 | indirectAddress++;
-        transfer(address, index);
-      }
-    }
+    if(!hdmaDoTransfer) return;
+    g.hdmaIndex = 0;
+    p = 1;
   }
+  for(; g.hdmaIndex < dmaLengths[transferMode]; ++g.hdmaIndex) {
+    uint32_t address = !indirect ? sourceBank << 16 | hdmaAddress : indirectBank << 16 | indirectAddress;
+    transfer(address, g.hdmaIndex); if(cpu.stalled) return;
+    !indirect ? ++hdmaAddress : ++indirectAddress;
+  }
+  p = 0;
 }
 
 void CPU::Channel::hdmaAdvance() {
-  if(hdmaActive()) {
+  uint8_t& p = cpu.progress.hdmaPart;
+  if(p == 0) {
+    if(!hdmaActive()) return;
     --lineCounter;
     hdmaDoTransfer = bool(lineCounter & 0x80);
-    hdmaReload();
+    p = 1;
+  }
+  hdmaReload(); if(cpu.stalled) return;
+  p = 0;
+}
+
+//a step of a length known only when running
+void CPU::step(unsigned clocks) {
+  switch(clocks) {
+  case  2: return step< 2,1>();
+  case  4: return step< 4,1>();
+  case  6: return step< 6,1>();
+  case  8: return step< 8,1>();
+  case 10: return step<10,1>();
+  case 12: return step<12,1>();
   }
 }
 
+//an access that the end of a frame stopped carries on with the address and
+//data it began with
 void CPU::idle() {
-  status.clockCount = 6;
-  dmaEdge();
-  step<6,0>();
+  uint8_t& p = progress.access;
+  if(p == 0) { status.clockCount = 6; p = 1; }
+  if(p == 1) { dmaEdge(progress.edge[0]); if(stalled) return; p = 2; }
+  step<6,0>(); if(stalled) return;
+  p = 0;
   status.irqLock = 0;
   aluEdge();
 }
 
 uint8_t CPU::read(unsigned address) {
-  if(address & 0x408000) {
-    if(address & 0x800000 && io.fastROM) {
-      status.clockCount = 6;
-      dmaEdge();
-      r.mar = address;
-      step<2,1>();
-    } else {
+  uint8_t& p = progress.access;
+  if(p == 0) {
+    if(address & 0x408000) {
+      if(address & 0x800000 && io.fastROM) {
+        status.clockCount = 6;
+        progress.speed = 2;
+      } else {
+        status.clockCount = 8;
+        progress.speed = 4;
+      }
+    } else if((address + 0x6000) & 0x4000) {
       status.clockCount = 8;
-      dmaEdge();
-      r.mar = address;
-      step<4,1>();
+      progress.speed = 4;
+    } else if((address - 0x4000) & 0x7e00) {
+      status.clockCount = 6;
+      progress.speed = 2;
+    } else {
+      status.clockCount = 12;
+      progress.speed = 8;
     }
-  } else if((address + 0x6000) & 0x4000) {
-    status.clockCount = 8;
-    dmaEdge();
-    r.mar = address;
-    step<4,1>();
-  } else if((address - 0x4000) & 0x7e00) {
-    status.clockCount = 6;
-    dmaEdge();
-    r.mar = address;
-    step<2,1>();
-  } else {
-    status.clockCount = 12;
-    dmaEdge();
-    r.mar = address;
-    step<8,1>();
+    progress.address = address;
+    p = 1;
   }
-
-  status.irqLock = 0;
-  uint8_t data = bus.read(address, r.mdr);
-  step<4,0>();
+  address = progress.address;
+  if(p == 1) { dmaEdge(progress.edge[0]); if(stalled) return 0; r.mar = address; p = 2; }
+  if(p == 2) {
+    switch(progress.speed) {
+    case 2: step<2,1>(); break;
+    case 4: step<4,1>(); break;
+    case 8: step<8,1>(); break;
+    }
+    if(stalled) return 0;
+    status.irqLock = 0;
+    progress.data = bus.read(address, r.mdr);
+    p = 3;
+  }
+  step<4,0>(); if(stalled) return 0;
+  p = 0;
   aluEdge();
   //$00-3f,80-bf:4000-43ff reads are internal to CPU, and do not update the MDR
-  if((address & 0x40fc00) != 0x4000) r.mdr = data;
-  return data;
+  if((address & 0x40fc00) != 0x4000) r.mdr = progress.data;
+  return progress.data;
 }
 
 void CPU::write(unsigned address, uint8_t data) {
-  aluEdge();
+  uint8_t& p = progress.access;
+  if(p == 0) {
+    aluEdge();
 
-  if(address & 0x408000) {
-    if(address & 0x800000 && io.fastROM) {
-      status.clockCount = 6;
-      dmaEdge();
-      r.mar = address;
-      step<6,1>();
-    } else {
+    if(address & 0x408000) {
+      if(address & 0x800000 && io.fastROM) {
+        status.clockCount = 6;
+        progress.speed = 6;
+      } else {
+        status.clockCount = 8;
+        progress.speed = 8;
+      }
+    } else if((address + 0x6000) & 0x4000) {
       status.clockCount = 8;
-      dmaEdge();
-      r.mar = address;
-      step<8,1>();
+      progress.speed = 8;
+    } else if((address - 0x4000) & 0x7e00) {
+      status.clockCount = 6;
+      progress.speed = 6;
+    } else {
+      status.clockCount = 12;
+      progress.speed = 12;
     }
-  } else if((address + 0x6000) & 0x4000) {
-    status.clockCount = 8;
-    dmaEdge();
-    r.mar = address;
-    step<8,1>();
-  } else if((address - 0x4000) & 0x7e00) {
-    status.clockCount = 6;
-    dmaEdge();
-    r.mar = address;
-    step<6,1>();
-  } else {
-    status.clockCount = 12;
-    dmaEdge();
-    r.mar = address;
-    step<12,1>();
+    progress.address = address;
+    progress.data = data;
+    p = 1;
   }
-
+  if(p == 1) { dmaEdge(progress.edge[0]); if(stalled) return; r.mar = progress.address; p = 2; }
+  switch(progress.speed) {
+  case  6: step< 6,1>(); break;
+  case  8: step< 8,1>(); break;
+  case 12: step<12,1>(); break;
+  }
+  if(stalled) return;
+  p = 0;
   status.irqLock = 0;
-  bus.write(address, r.mdr = data);
+  bus.write(progress.address, r.mdr = progress.data);
 }
 
 uint8_t CPU::readDisassembler(unsigned address) {
@@ -654,9 +736,20 @@ unsigned CPU::joypadCounter() const {
   return counter.cpu & 127;
 }
 
-void CPU::stepOnce() {
+//the end of a frame stops a step just after a tick (number ticks), which
+//returns false. what follows the tick is done when the CPU carries on
+bool CPU::stepOnce(unsigned ticks) {
   counter.cpu += 2;
   tick();
+  if(stalled) {
+    progress.ticks = ticks;
+    return false;
+  }
+  stepEdges();
+  return true;
+}
+
+void CPU::stepEdges() {
   if(hcounter() & 2) nmiPoll(), irqPoll();
   if(joypadCounter() == 0) joypadEdge();
 }
@@ -665,17 +758,36 @@ template<unsigned Clocks, bool Synchronize>
 void CPU::step() {
   static_assert(Clocks == 2 || Clocks == 4 || Clocks == 6 || Clocks == 8 || Clocks == 10 || Clocks == 12, "invalid number of clock cycles");
 
+  if(resuming) return stepCarry<Clocks, Synchronize>();
+
   for(Thread* coprocessor : coprocessors) {
     if(coprocessor == &icd || coprocessor == &msu1) continue;
     coprocessor->clock -= Clocks * (uint64_t)coprocessor->frequency;
   }
 
-  if(Clocks >=  2) stepOnce();
-  if(Clocks >=  4) stepOnce();
-  if(Clocks >=  6) stepOnce();
-  if(Clocks >=  8) stepOnce();
-  if(Clocks >= 10) stepOnce();
-  if(Clocks >= 12) stepOnce();
+  if(Clocks >=  2 && !stepOnce(0)) return;
+  if(Clocks >=  4 && !stepOnce(1)) return;
+  if(Clocks >=  6 && !stepOnce(2)) return;
+  if(Clocks >=  8 && !stepOnce(3)) return;
+  if(Clocks >= 10 && !stepOnce(4)) return;
+  if(Clocks >= 12 && !stepOnce(5)) return;
+  stepRest<Clocks, Synchronize>();
+}
+
+//the step the end of a frame stopped carries on after its tick. DRAM refresh
+//is never stopped, as it never takes place at the start of a line
+template<unsigned Clocks, bool Synchronize>
+void CPU::stepCarry() {
+  resuming = false;
+  stepEdges();
+  for(unsigned ticks = progress.ticks + 1; ticks < Clocks / 2; ++ticks) {
+    if(!stepOnce(ticks)) return;
+  }
+  stepRest<Clocks, Synchronize>();
+}
+
+template<unsigned Clocks, bool Synchronize>
+void CPU::stepRest() {
 
   smp.clock -= Clocks * (uint64_t)smp.frequency;
   ppu.clock -= Clocks;
@@ -716,17 +828,6 @@ void CPU::step() {
   }
 }
 
-void CPU::step(unsigned clocks) {
-  switch(clocks) {
-  case  2: return step< 2,1>();
-  case  4: return step< 4,1>();
-  case  6: return step< 6,1>();
-  case  8: return step< 8,1>();
-  case 10: return step<10,1>();
-  case 12: return step<12,1>();
-  }
-}
-
 //called by ppu.tick() when Hcounter=0
 void CPU::scanline() {
   //forcefully sync S-CPU to other processors, in case chips are not communicating
@@ -757,7 +858,7 @@ void CPU::scanline() {
   if(vcounter() == ppu.vdisp()) {
     if(Controller* device = controllerPort2.device) device->latch();  //light guns
     synchronizePPU();
-    scheduler.leave(Scheduler::Event::Frame);
+    stalled = resuming = true;  //the frame is done: everything returns
   }
 }
 
@@ -789,7 +890,7 @@ void CPU::aluEdge() {
   }
 }
 
-void CPU::dmaEdge() {
+void CPU::dmaEdgeRun(Edge& e) {
   //H/DMA pending && DMA inactive?
   //.. Run one full CPU cycle
   //.. HDMA pending && HDMA enabled ? DMA sync + HDMA run
@@ -798,42 +899,61 @@ void CPU::dmaEdge() {
   //.. Run one bus CPU cycle
   //.. CPU sync
 
-  if(status.dmaActive) {
-    if(hdmaRequested()) {
-      status.hdmaPending = false;
-      if(hdmaEnable()) {
-        //sync to the DMA clock, also when pausing a DMA already in progress
-        if(!dmaEnable()) {
-          step(counter.dma = 8 - dmaCounter());
-        } else {
-          step(8 - dmaCounter());
-        }
-        status.hdmaMode == 0 ? hdmaSetup() : hdmaRun();
-        if(!dmaEnable()) {
-          step(status.clockCount - counter.dma % status.clockCount);
+  //e.phase counts what has been done; decisions and step lengths are kept
+  if(e.phase == 0) {
+    e.phase = 6;
+    if(status.dmaActive) {
+      e.phase = 4;
+      if(hdmaRequested()) {
+        status.hdmaPending = false;
+        if(hdmaEnable()) {
+          //sync to the DMA clock, also when pausing a DMA already in progress
+          e.clocks = 8 - dmaCounter();
+          if(!dmaEnable()) counter.dma = e.clocks;
+          e.mode = status.hdmaMode;
+          e.phase = 1;
+        } else if(!dmaEnable()) {
+          //HDMA was disabled after the request was accepted: nothing runs, so the
+          //next request must wait a full CPU cycle again
           status.dmaActive = false;
         }
-      } else if(!dmaEnable()) {
-        //HDMA was disabled after the request was accepted: nothing runs, so the
-        //next request must wait a full CPU cycle again
-        status.dmaActive = false;
-      }
-    }
-
-    if(status.dmaPending) {
-      status.dmaPending = false;
-      if(dmaEnable()) {
-        step(counter.dma = 8 - dmaCounter());
-        dmaRun();
-        step(status.clockCount - counter.dma % status.clockCount);
-        status.dmaActive = false;
       }
     }
   }
+
+  if(e.phase == 1) { step(e.clocks); if(stalled) return; e.phase = 2; }
+  if(e.phase == 2) {
+    e.mode == 0 ? hdmaSetup() : hdmaRun(); if(stalled) return;
+    e.phase = 4;
+    if(!dmaEnable()) {
+      e.clocks = status.clockCount - counter.dma % status.clockCount;
+      e.phase = 3;
+    }
+  }
+  if(e.phase == 3) { step(e.clocks); if(stalled) return; status.dmaActive = false; e.phase = 4; }
+
+  if(e.phase == 4) {
+    e.phase = 6;
+    if(status.dmaPending) {
+      status.dmaPending = false;
+      if(dmaEnable()) {
+        e.clocks = counter.dma = 8 - dmaCounter();
+        e.phase = 5;
+      }
+    }
+  }
+  if(e.phase == 5) { step(e.clocks); if(stalled) return; e.phase = 7; }
+  if(e.phase == 7) {
+    dmaRun(); if(stalled) return;
+    e.clocks = status.clockCount - counter.dma % status.clockCount;
+    e.phase = 8;
+  }
+  if(e.phase == 8) { step(e.clocks); if(stalled) return; status.dmaActive = false; }
 
   if(!status.dmaActive && (status.dmaPending || hdmaRequested())) {
     status.dmaActive = true;
   }
+  e.phase = 0;
 }
 
 //an HDMA request raised on the very clock a bus cycle begins is not seen until
@@ -1092,6 +1212,35 @@ void CPU::serialize(serializer& s) {
   s.integer(alu.divctr);
   s.integer(alu.shift);
 
+  if(s.version >= 0x00020104) {
+    s.integer(task);
+    s.boolean(status.dmaTransferring);
+    s.integer(progress.access);
+    s.integer(progress.speed);
+    s.integer(progress.data);
+    s.integer(progress.address);
+    for(Edge& e : progress.edge) {
+      s.integer(e.phase);
+      s.boolean(e.mode);
+      s.integer(e.clocks);
+    }
+    s.integer(progress.dma);
+    s.integer(progress.dmaChannel);
+    s.integer(progress.dmaPart);
+    s.integer(progress.dmaIndex);
+    s.integer(progress.hdma);
+    s.integer(progress.hdmaChannel);
+    s.integer(progress.hdmaPart);
+    s.integer(progress.hdmaIndex);
+    s.integer(progress.reload);
+    s.integer(progress.transfer);
+    s.integer(progress.addressA);
+    s.integer(progress.addressB);
+    s.boolean(progress.valid);
+    s.integer(progress.ticks);
+    s.integer(progress.reset);
+  }
+
   for(Channel& channel : channels) {
     s.integer(channel.dmaEnable);
     s.integer(channel.hdmaEnable);
@@ -1115,51 +1264,69 @@ void CPU::serialize(serializer& s) {
 }
 
 void CPU::synchronizeSMP() {
-  if(smp.clock < 0) scheduler.resume(smp.thread);
+  if(smp.clock < 0) smp.main();
 }
 
 void CPU::synchronizePPU() {
-  if(ppu.clock < 0) scheduler.resume(ppu.thread);
+  while(ppu.clock < 0) ppu.main();
 }
 
 void CPU::synchronizeCoprocessors() {
   for(Thread* coprocessor : coprocessors) {
-    if(coprocessor->clock < 0) scheduler.resume(coprocessor->thread);
+    while(coprocessor->clock < 0) coprocessor->run();
   }
 }
 
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    cpu.main();
-  }
-}
-
+//runs until a frame is done, carrying on from where the last one ended
 void CPU::main() {
-  if(r.wai) return instructionWait();
-  else if(r.stp) return instructionStop();
-  else if(!status.interruptPending) return instruction();
+  stalled = false;
+  do {
+    if(task == Task::Next) {
+      in.step = 0;
+      if(r.wai) task = Task::Wait;
+      else if(r.stp) task = Task::Stop;
+      else if(!status.interruptPending) task = Task::Execute;
+      else if(status.nmiPending) {
+        status.nmiPending = 0;
+        r.vector = r.e ? 0xfffa : 0xffea;
+        task = Task::Interrupt;
+      }
+      else if(status.irqPending) {
+        status.irqPending = 0;
+        r.vector = r.e ? 0xfffe : 0xffee;
+        task = Task::Interrupt;
+      }
+      else if(status.resetPending) {
+        status.resetPending = 0;
+        progress.reset = 0;
+        task = Task::Reset;
+      }
+      else {
+        status.interruptPending = 0;
+        continue;
+      }
+    }
 
-  else if(status.nmiPending) {
-    status.nmiPending = 0;
-    r.vector = r.e ? 0xfffa : 0xffea;
-    return interrupt();
-  }
-
-  else if(status.irqPending) {
-    status.irqPending = 0;
-    r.vector = r.e ? 0xfffe : 0xffee;
-    return interrupt();
-  }
-
-  else if(status.resetPending) {
-    status.resetPending = 0;
-    for(unsigned repeat = 0; repeat < 22; ++repeat) step<6,0>(); //step(132);
-    r.vector = 0xfffc;
-    return interrupt();
-  }
-
-  status.interruptPending = 0;
+    in.calls = 0;
+    switch(task) {
+    case Task::Wait: instructionWait(); break;
+    case Task::Stop: instructionStop(); break;
+    case Task::Execute: instruction(); break;
+    case Task::Interrupt: interrupt(); break;
+    case Task::Reset:
+      if(next()) {
+        for(; progress.reset < 22; ++progress.reset) {  //step(132)
+          step<6,0>(); if(stalled) break;
+        }
+        if(stalled) break;
+        r.vector = 0xfffc;
+      }
+      interrupt();
+      break;
+    }
+    if(stalled) in.step = in.calls - 1;
+    else task = Task::Next;
+  } while(!stalled);
 }
 
 bool CPU::load() {
@@ -1170,7 +1337,10 @@ bool CPU::load() {
 
 void CPU::power(bool reset) {
   WDC65816::power();
-  Thread::create(Enter, system.cpuFrequency());
+  frequency = system.cpuFrequency();
+  clock = 0;
+  task = Task::Next;
+  progress = {};
   coprocessors.clear();
   PPUcounter::reset();
   PPUcounter::scanline = memfn(&CPU::scanline, this);

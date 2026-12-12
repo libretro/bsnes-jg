@@ -77,6 +77,7 @@ void BSMemory::serialize(serializer& s) {
   s.integer(mode);
 
   s.integer(readyBusyMode);
+  if(s.version >= 0x00020104) s.integer(eraseBlock);
 
   queue.serialize(s);
 }
@@ -114,22 +115,24 @@ BSMemory::BSMemory() {
   block.self = this;
 }
 
-void BSMemory::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    bsmemory.main();
-  }
+static void Run() {
+  bsmemory.main();
 }
 
 void BSMemory::main() {
   if(ROM) return step(1000000);  //1 second
 
+  if(eraseBlock) {
+    block(eraseBlock - 1).finishErase();
+    eraseBlock = 0;
+    return;
+  }
+
   for(unsigned n = 0; n < block.count(); ++n) {
-    if(block(n).erasing) return block(n).erase();
+    if(block(n).erasing) {
+      eraseBlock = n + 1;
+      return step(300000);  //300 milliseconds are required to erase one block
+    }
     block(n).status.ready = 1;
   }
 
@@ -140,7 +143,6 @@ void BSMemory::main() {
 
 void BSMemory::step(unsigned clocks) {
   clock += clocks * (uint64_t)cpu.frequency;
-  synchronizeCPU();
 }
 
 bool BSMemory::load() {
@@ -216,7 +218,7 @@ void BSMemory::unload() {
 }
 
 void BSMemory::power() {
-  create(Enter, 1000000);  //microseconds
+  attach(Run, 1000000);  //microseconds
 
   for(Block& _block : blocks) {
     _block.erasing = 0;
@@ -226,6 +228,7 @@ void BSMemory::power() {
   global.status = {};
   mode = Mode::Flash;
   readyBusyMode = ReadyBusyMode::Disable;
+  eraseBlock = 0;
   queue.flush();
 }
 
@@ -539,16 +542,14 @@ void BSMemory::Block::write(unsigned address, uint8_t data) {
 }
 
 void BSMemory::Block::erase() {
-  if(cpu.active()) {
-    //erase command runs even if the block is not currently writable
-    erasing = 1;
-    status.ready = 0;
-    self->compatible.status.ready = 0;
-    self->global.status.ready = 0;
-    return;
-  }
+  //erase command runs even if the block is not currently writable
+  erasing = 1;
+  status.ready = 0;
+  self->compatible.status.ready = 0;
+  self->global.status.ready = 0;
+}
 
-  self->step(300000);  //300 milliseconds are required to erase one block
+void BSMemory::Block::finishErase() {
   erasing = 0;
 
   if(!self->writable() && status.locked) {

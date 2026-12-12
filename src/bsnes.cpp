@@ -78,7 +78,7 @@ void Bsnes::runAhead(unsigned frames) {
 
   SuperFamicom::system.runAhead = true;
   SuperFamicom::system.run();
-  serializer s = SuperFamicom::system.serialize(false); // deterministic
+  serializer s = SuperFamicom::system.serialize();
 
   for (unsigned i = 0; i < frames - 1; ++i)
     SuperFamicom::system.run();
@@ -114,11 +114,11 @@ std::pair<void*, unsigned> Bsnes::getMemoryRaw(unsigned type) {
 }
 
 unsigned Bsnes::serializeSize() {
-  return SuperFamicom::system.serializeSize(true);
+  return SuperFamicom::system.serializeSize();
 }
 
 unsigned Bsnes::serialize(uint8_t *data) {
-  serializer s = SuperFamicom::system.serialize(true);
+  serializer s = SuperFamicom::system.serialize();
   std::memcpy(data, s.data(), s.size());
   return s.size();
 }

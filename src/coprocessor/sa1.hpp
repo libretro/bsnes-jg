@@ -27,9 +27,7 @@ namespace SuperFamicom {
 //Super Accelerator (SA-1)
 
 struct SA1 : Processor::WDC65816, Thread {
-  inline bool synchronizing() const override { return scheduler.synchronizing(); }
-
-  void synchronizeCPU();
+  static void Run();
   void main();
   void step();
   void interrupt() override;
@@ -48,14 +46,25 @@ struct SA1 : Processor::WDC65816, Thread {
     unsigned line;
   };
 
-  void dmaNormal();
+  //a normal DMA: what it's up to, so it can stall and carry on
+  struct Transfer {
+    uint32_t source;
+    uint32_t target;
+    uint8_t data;
+    uint8_t phase;  //steps of the current byte done
+    bool active;    //a byte is being moved
+    bool running;   //the DMA the SA-1 started hasn't finished
+  };
+
+  void dmaNormal(Transfer&);
+  void dmaNormalCPU();
   void dmaCC1();
   uint8_t dmaCC1Read(unsigned);
   void dmaCC2();
 
-  inline bool conflictROM() const;
-  inline bool conflictBWRAM() const;
-  inline bool conflictIRAM() const;
+  struct Conflict { enum : unsigned { None, ROM, BWRAM, IRAM, IRAMROM, BWRAMIRAM }; };
+  bool conflict(unsigned) const;
+  bool wait(uint8_t&, unsigned, unsigned, unsigned);
 
   inline void idle() override;
   inline void idleJump() override;
@@ -69,7 +78,7 @@ struct SA1 : Processor::WDC65816, Thread {
   uint8_t readIOSA1(unsigned, uint8_t);
   void writeIOCPU(unsigned, uint8_t);
   void writeIOSA1(unsigned, uint8_t);
-  void writeIOShared(unsigned, uint8_t);
+  void writeIOShared(unsigned, uint8_t, bool);
 
   void serialize(serializer&);
 
@@ -122,6 +131,12 @@ struct SA1 : Processor::WDC65816, Thread {
 
 private:
   DMA dma;
+  Transfer transfer;
+
+  struct Task { enum : unsigned { Next, Wait, Stop, Sleep, Interrupt, Execute }; };
+  uint8_t task;
+  uint8_t phase;  //steps of the current access done
+  bool fromCPU;   //running a DMA the CPU started
 
   struct Status {
     uint8_t counter;

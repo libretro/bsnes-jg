@@ -11,6 +11,7 @@ This is a fork of bsnes v115. Many changes have been made post-fork:
  - Removal of accuracy-reducing hacks and unnecessary code
  - Significant increase in standards compliance
  - Translation to the C++ Standard Library (ISO C++11)
+ - Deterministic states and improved architecture portability (removed libco)
 
 This repository lives at https://gitlab.com/jgemu/bsnes
 
@@ -171,10 +172,6 @@ byuuML (Zlib)
   Copyright (c) 2017 Solra Bizna
   See deps/byuuML/LICENSE (https://github.com/SolraBizna/byuuML)
 
-libco (ISC)
-  Copyright (c) 2006-2020 byuu et al
-  See deps/libco/LICENSE (https://github.com/higan-emu/libco)
-
 libsamplerate (BSD-2-Clause)
   Copyright (c) 2002-2021, Erik de Castro Lopo
   See deps/libsamplerate/COPYING (https://github.com/libsndfile/libsamplerate)
@@ -182,6 +179,11 @@ libsamplerate (BSD-2-Clause)
 SameBoy (Expat)
   Copyright (c) 2015-2025 Lior Halphon
   See deps/gb/LICENSE (https://github.com/LIJI32/SameBoy)
+
+snes_ntsc (LGPL-2.1-or-later)
+  Copyright (C) 2006-2007 Shay Green
+  Copyright (C) 2026 Rupert Carmichael
+  See deps/snes_ntsc/LICENSE (https://www.slack.net/~ant/libs/ntsc.html)
 
 snes_spc (LGPL-2.1-or-later)
   Copyright (C) 2007 Shay Green.

@@ -107,6 +107,11 @@ void ARM7TDMI::idle() {
   sleep();
 }
 
+//in.index idle cycles, counting down
+void ARM7TDMI::idles() {
+  for(; in.index; --in.index) { idle(); if(stalled) return; }
+}
+
 uint32_t ARM7TDMI::read(unsigned mode, uint32_t address) {
   return get(mode, address);
 }
@@ -114,6 +119,7 @@ uint32_t ARM7TDMI::read(unsigned mode, uint32_t address) {
 uint32_t ARM7TDMI::load(unsigned mode, uint32_t address) {
   pipeline.nonsequential = true;
   uint32_t word = get(Load | mode, address);
+  if(stalled) return 0;
   if(mode & Half) {
     address &= 1;
     word = mode & Signed ? (uint32_t)(int16_t)word : (uint32_t)(uint16_t)word;
@@ -127,7 +133,6 @@ uint32_t ARM7TDMI::load(unsigned mode, uint32_t address) {
   } else {
     word = ROR(word, (address & 3) << 3);
   }
-  idle();
   return word;
 }
 
@@ -145,7 +150,7 @@ void ARM7TDMI::store(unsigned mode, uint32_t address, uint32_t word) {
 
 uint32_t ARM7TDMI::ADD(uint32_t source, uint32_t modify, bool flagc) {
   uint32_t result = source + modify + flagc;
-  if(cpsr().t || (opcode & 1 << 20)) {
+  if(opcode & 1 << 20) {
     uint32_t overflow = ~(source ^ modify) & (source ^ result);
     cpsr().v = (unsigned{1} << 31) & (overflow);
     cpsr().c = (unsigned{1} << 31) & (overflow ^ source ^ modify ^ result);
@@ -164,7 +169,7 @@ uint32_t ARM7TDMI::ASR(uint32_t source, uint8_t shift) {
 }
 
 uint32_t ARM7TDMI::BIT(uint32_t result) {
-  if(cpsr().t || (opcode & 1 << 20)) {
+  if(opcode & 1 << 20) {
     cpsr().c = carry;
     cpsr().z = result == 0;
     cpsr().n = result >> 31;
@@ -186,19 +191,6 @@ uint32_t ARM7TDMI::LSR(uint32_t source, uint8_t shift) {
   carry = shift > 32 ? 0 : source & 1 << (shift - 1);
   source = shift > 31 ? 0 : source >> shift;
   return source;
-}
-
-uint32_t ARM7TDMI::MUL(uint32_t product, uint32_t multiplicand, uint32_t multiplier) {
-  idle();
-  if(multiplier >>  8 && multiplier >>  8 != 0xffffff) idle();
-  if(multiplier >> 16 && multiplier >> 16 !=   0xffff) idle();
-  if(multiplier >> 24 && multiplier >> 24 !=     0xff) idle();
-  product += multiplicand * multiplier;
-  if(cpsr().t || (opcode & 1 << 20)) {
-    cpsr().z = product == 0;
-    cpsr().n = product >> 31;
-  }
-  return product;
 }
 
 uint32_t ARM7TDMI::ROR(uint32_t source, uint8_t shift) {
@@ -241,51 +233,52 @@ bool ARM7TDMI::TST(uint8_t mode) {
 }
 
 void ARM7TDMI::fetch() {
-  pipeline.execute = pipeline.decode;
-  pipeline.decode = pipeline.fetch;
-  pipeline.decode.thumb = cpsr().t;
-
-  unsigned sequential = Sequential;
-  if(pipeline.nonsequential) {
-    pipeline.nonsequential = false;
-    sequential = Nonsequential;
+  if(next()) {
+    pipeline.execute = pipeline.decode;
+    pipeline.decode = pipeline.fetch;
+    in.access = Sequential;
+    if(pipeline.nonsequential) {
+      pipeline.nonsequential = false;
+      in.access = Nonsequential;
+    }
+    r(15).data += 4;
+    pipeline.fetch.address = r(15) & ~3;
   }
-
-  unsigned mask = !cpsr().t ? 3 : 1;
-  unsigned size = !cpsr().t ? Word : Half;
-
-  r(15).data += size >> 3;
-  pipeline.fetch.address = r(15) & ~mask;
-  pipeline.fetch.instruction = read(Prefetch | size | sequential, pipeline.fetch.address);
+  if(next()) {
+    pipeline.fetch.instruction = read(Prefetch | Word | in.access, pipeline.fetch.address);
+  }
 }
 
 void ARM7TDMI::instruction() {
-  unsigned mask = !cpsr().t ? 3 : 1;
-  unsigned size = !cpsr().t ? Word : Half;
-
-  if(pipeline.reload) {
-    pipeline.reload = false;
-    r(15).data &= ~mask;
-    pipeline.fetch.address = r(15) & ~mask;
-    pipeline.fetch.instruction = read(Prefetch | size | Nonsequential, pipeline.fetch.address);
-    fetch();
+  if(next()) {
+    in.reload = pipeline.reload;
+    if(pipeline.reload) {
+      pipeline.reload = false;
+      r(15).data &= ~3;
+      pipeline.fetch.address = r(15);
+    }
   }
-  fetch();
-
-  if(irq && !cpsr().i) {
-    exception(PSR::IRQ, 0x18);
-    if(pipeline.execute.thumb) r(14).data += 2;
-    return;
+  if(in.reload) {
+    if(next()) {
+      pipeline.fetch.instruction = read(Prefetch | Word | Nonsequential, pipeline.fetch.address);
+      if(stalled) return;
+    }
+    fetch(); if(stalled) return;
   }
+  fetch(); if(stalled) return;
 
-  opcode = pipeline.execute.instruction;
-  if(!pipeline.execute.thumb) {
-    if(!TST(opcode >> 28)) return;
-    uint16_t index = (opcode & 0x0ff00000) >> 16 | (opcode & 0x000000f0) >> 4;
-    armInstruction[index](opcode);
-  } else {
-    thumbInstruction[(uint16_t)opcode]();
+  if(next()) {
+    in.skip = irq && !cpsr().i;
+    if(in.skip) {
+      exception(PSR::IRQ, 0x18);
+    } else {
+      opcode = pipeline.execute.instruction;
+      in.skip = !TST(opcode >> 28);
+    }
   }
+  if(in.skip) return;
+  uint16_t index = (opcode & 0x0ff00000) >> 16 | (opcode & 0x000000f0) >> 4;
+  armInstruction[index](opcode);
 }
 
 void ARM7TDMI::exception(unsigned mode, uint32_t address) {
@@ -660,218 +653,6 @@ void ARM7TDMI::armInitialize() {
   }
   #undef arguments
 
-  #undef pattern
-}
-
-void ARM7TDMI::thumbInitialize() {
-  #define pattern(s) \
-    std::integral_constant<uint16_t, s>::value
-    //std::integral_constant<uint16_t, nall::test(s)>::value
-
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned m = 0; m < 8; ++m)
-  for(unsigned mode = 0; mode < 16; ++mode) {
-    //uint16_t op = pattern("0100 00?? ???? ????") | d | m << 3 | mode << 6;
-    uint16_t op = pattern(0x4000) | d | m << 3 | mode << 6;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionALU(d, m, mode); };
-  }
-
-  for(unsigned d = 0; d < 16; ++d)
-  for(unsigned m = 0; m < 16; ++m)
-  for(unsigned mode = 0; mode < 4; ++mode) {
-    if(mode == 3) continue;
-    //uint16_t op = pattern("0100 01?? ???? ????") | bits(d,0,2) | m << 3 | bit1(d,3) << 7 | mode << 8;
-    uint16_t op = pattern(0x4400) | bits(d,0,2) | m << 3 | bit1(d,3) << 7 | mode << 8;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionALUExtended(d, m, mode); };
-  }
-
-  for(unsigned immediate = 0; immediate < 256; ++immediate)
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("1010 ???? ???? ????") | immediate | d << 8 | mode << 11;
-    uint16_t op = pattern(0xa000) | immediate | d << 8 | mode << 11;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionAddRegister(immediate, d, mode); };
-  }
-
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned n = 0; n < 8; ++n)
-  for(unsigned immediate = 0; immediate < 8; ++immediate)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("0001 11?? ???? ????") | d | n << 3 | immediate << 6 | mode << 9;
-    uint16_t op = pattern(0x1c00) | d | n << 3 | immediate << 6 | mode << 9;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionAdjustImmediate(d, n, immediate, mode); };
-  }
-
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned n = 0; n < 8; ++n)
-  for(unsigned m = 0; m < 8; ++m)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("0001 10?? ???? ????") | d | n << 3 | m << 6 | mode << 9;
-    uint16_t op = pattern(0x1800) | d | n << 3 | m << 6 | mode << 9;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionAdjustRegister(d, n, m, mode); };
-  }
-
-  for(unsigned immediate = 0; immediate < 128; ++immediate)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("1011 0000 ???? ????") | immediate | mode << 7;
-    uint16_t op = pattern(0xb000) | immediate | mode << 7;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionAdjustStack(immediate, mode); };
-  }
-
-  for(unsigned _ = 0; _ < 8; ++_)
-  for(unsigned m = 0; m < 16; ++m) {
-    //uint16_t op = pattern("0100 0111 0??? ?---") | _ | m << 3;
-    uint16_t op = pattern(0x4700) | _ | m << 3;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionBranchExchange(m); };
-  }
-
-  for(unsigned displacement = 0; displacement < 2048; ++displacement) {
-    //uint16_t op = pattern("1111 0??? ???? ????") | displacement;
-    uint16_t op = pattern(0xf000) | displacement;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionBranchFarPrefix(displacement); };
-  }
-
-  for(unsigned displacement = 0; displacement < 2048; ++displacement) {
-    //uint16_t op = pattern("1111 1??? ???? ????") | displacement;
-    uint16_t op = pattern(0xf800) | displacement;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionBranchFarSuffix(displacement); };
-  }
-
-  for(unsigned displacement = 0; displacement < 2048; ++displacement) {
-    //uint16_t op = pattern("1110 0??? ???? ????") | displacement;
-    uint16_t op = pattern(0xe000) | displacement;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionBranchNear(displacement); };
-  }
-
-  for(unsigned displacement = 0; displacement < 256; ++displacement)
-  for(unsigned condition = 0; condition < 16; ++condition) {
-    if(condition == 15) continue;  //BNV
-    //uint16_t op = pattern("1101 ???? ???? ????") | displacement | condition << 8;
-    uint16_t op = pattern(0xd000) | displacement | condition << 8;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionBranchTest(displacement, condition); };
-  }
-
-  for(unsigned immediate = 0; immediate < 256; ++immediate)
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned mode = 0; mode < 4; ++mode) {
-    //uint16_t op = pattern("001? ???? ???? ????") | immediate | d << 8 | mode << 11;
-    uint16_t op = pattern(0x2000) | immediate | d << 8 | mode << 11;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionImmediate(immediate, d, mode); };
-  }
-
-  for(unsigned displacement = 0; displacement < 256; ++displacement)
-  for(unsigned d = 0; d < 8; ++d) {
-    //uint16_t op = pattern("0100 1??? ???? ????") | displacement | d << 8;
-    uint16_t op = pattern(0x4800) | displacement | d << 8;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionLoadLiteral(displacement, d); };
-  }
-
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned n = 0; n < 8; ++n)
-  for(unsigned immediate = 0; immediate < 32; ++immediate)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("0111 ???? ???? ????") | d | n << 3 | immediate << 6 | mode << 11;
-    uint16_t op = pattern(0x7000) | d | n << 3 | immediate << 6 | mode << 11;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionMoveByteImmediate(d, n, immediate, mode); };
-  }
-
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned n = 0; n < 8; ++n)
-  for(unsigned immediate = 0; immediate < 32; ++immediate)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("1000 ???? ???? ????") | d | n << 3 | immediate << 6 | mode << 11;
-    uint16_t op = pattern(0x8000) | d | n << 3 | immediate << 6 | mode << 11;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionMoveHalfImmediate(d, n, immediate, mode); };
-  }
-
-  for(unsigned list = 0; list < 256; ++list)
-  for(unsigned n = 0; n < 8; ++n)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("1100 ???? ???? ????") | list | n << 8 | mode << 11;
-    uint16_t op = pattern(0xc000) | list | n << 8 | mode << 11;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionMoveMultiple(list, n, mode); };
-  }
-
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned n = 0; n < 8; ++n)
-  for(unsigned m = 0; m < 8; ++m)
-  for(unsigned mode = 0; mode < 8; ++mode) {
-    //uint16_t op = pattern("0101 ???? ???? ????") | d | n << 3 | m << 6 | mode << 9;
-    uint16_t op = pattern(0x5000) | d | n << 3 | m << 6 | mode << 9;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionMoveRegisterOffset(d, n, m, mode); };
-  }
-
-  for(unsigned immediate = 0; immediate < 256; ++immediate)
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("1001 ???? ???? ????") | immediate | d << 8 | mode << 11;
-    uint16_t op = pattern(0x9000) | immediate | d << 8 | mode << 11;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionMoveStack(immediate, d, mode); };
-  }
-
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned n = 0; n < 8; ++n)
-  for(unsigned offset = 0; offset < 32; ++offset)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("0110 ???? ???? ????") | d | n << 3 | offset << 6 | mode << 11;
-    uint16_t op = pattern(0x6000) | d | n << 3 | offset << 6 | mode << 11;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionMoveWordImmediate(d, n, offset, mode); };
-  }
-
-  for(unsigned d = 0; d < 8; ++d)
-  for(unsigned m = 0; m < 8; ++m)
-  for(unsigned immediate = 0; immediate < 32; ++immediate)
-  for(unsigned mode = 0; mode < 4; ++mode) {
-    if(mode == 3) continue;
-    //uint16_t op = pattern("000? ???? ???? ????") | d | m << 3 | immediate << 6 | mode << 11;
-    uint16_t op = pattern(0x0000) | d | m << 3 | immediate << 6 | mode << 11;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionShiftImmediate(d, m, immediate, mode); };
-  }
-
-  for(unsigned immediate = 0; immediate < 256; ++immediate) {
-    //uint16_t op = pattern("1101 1111 ???? ????") | immediate;
-    uint16_t op = pattern(0xdf00) | immediate;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionSoftwareInterrupt(immediate); };
-  }
-
-  for(unsigned list = 0; list < 256; ++list)
-  for(unsigned lrpc = 0; lrpc < 2; ++lrpc)
-  for(unsigned mode = 0; mode < 2; ++mode) {
-    //uint16_t op = pattern("1011 ?10? ???? ????") | list | lrpc << 8 | mode << 11;
-    uint16_t op = pattern(0xb400) | list | lrpc << 8 | mode << 11;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionStackMultiple(list, lrpc, mode); };
-  }
-
-  for(unsigned id = 0; id < 65536; ++id) {
-    if(thumbInstruction[id]) continue;
-    //uint16_t op = pattern("???? ???? ???? ????") | id;
-    uint16_t op = pattern(0x0000) | id;
-    assert(!thumbInstruction[op]);
-    thumbInstruction[op] = [=] { return thumbInstructionUndefined(); };
-  }
-
   #undef bit1
   #undef bits
   #undef pattern
@@ -983,113 +764,132 @@ void ARM7TDMI::armInstructionDataRegisterShift
 void ARM7TDMI::armInstructionLoadImmediate
 (uint8_t immediate, uint8_t half, uint8_t d, uint8_t n, uint8_t writeback, uint8_t up, uint8_t pre) {
   uint32_t rn = r(n);
-  uint32_t rd = r(d);
 
   if(pre == 1) rn = up ? rn + immediate : rn - immediate;
-  rd = load((half ? Half : Byte) | Nonsequential | Signed, rn);
+  if(next()) { in.data = load((half ? Half : Byte) | Nonsequential | Signed, rn); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
   if(pre == 0) rn = up ? rn + immediate : rn - immediate;
 
   if(pre == 0 || writeback) r(n) = rn;
-  r(d) = rd;
+  r(d) = in.data;
 }
 
 void ARM7TDMI::armInstructionLoadRegister
 (uint8_t m, uint8_t half, uint8_t d, uint8_t n, uint8_t writeback, uint8_t up, uint8_t pre) {
   uint32_t rn = r(n);
   uint32_t rm = r(m);
-  uint32_t rd = r(d);
 
   if(pre == 1) rn = up ? rn + rm : rn - rm;
-  rd = load((half ? Half : Byte) | Nonsequential | Signed, rn);
+  if(next()) { in.data = load((half ? Half : Byte) | Nonsequential | Signed, rn); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
   if(pre == 0) rn = up ? rn + rm : rn - rm;
 
   if(pre == 0 || writeback) r(n) = rn;
-  r(d) = rd;
+  r(d) = in.data;
 }
 
 void ARM7TDMI::armInstructionMemorySwap
 (uint8_t m, uint8_t d, uint8_t n, uint8_t byte) {
-  uint32_t word = load((byte ? Byte : Word) | Nonsequential, r(n));
-  store((byte ? Byte : Word) | Nonsequential, r(n), r(m));
-  r(d) = word;
+  if(next()) { in.data = load((byte ? Byte : Word) | Nonsequential, r(n)); if(stalled) return; }
+  if(next()) { idle(); if(stalled) return; }
+  if(next()) { store((byte ? Byte : Word) | Nonsequential, r(n), r(m)); if(stalled) return; }
+  r(d) = in.data;
 }
 
 void ARM7TDMI::armInstructionMoveHalfImmediate
 (uint8_t immediate, uint8_t d, uint8_t n, uint8_t mode, uint8_t writeback, uint8_t up, uint8_t pre) {
   uint32_t rn = r(n);
-  uint32_t rd = r(d);
 
   if(pre == 1) rn = up ? rn + immediate : rn - immediate;
-  if(mode == 1) rd = load(Half | Nonsequential, rn);
-  if(mode == 0) store(Half | Nonsequential, rn, rd);
+  if(mode == 1) {
+    if(next()) { in.data = load(Half | Nonsequential, rn); if(stalled) return; }
+    if(next()) { idle(); if(stalled) return; }
+  }
+  if(mode == 0 && next()) { store(Half | Nonsequential, rn, r(d)); if(stalled) return; }
   if(pre == 0) rn = up ? rn + immediate : rn - immediate;
 
   if(pre == 0 || writeback) r(n) = rn;
-  if(mode == 1) r(d) = rd;
+  if(mode == 1) r(d) = in.data;
 }
 
 void ARM7TDMI::armInstructionMoveHalfRegister
 (uint8_t m, uint8_t d, uint8_t n, uint8_t mode, uint8_t writeback, uint8_t up, uint8_t pre) {
   uint32_t rn = r(n);
   uint32_t rm = r(m);
-  uint32_t rd = r(d);
 
   if(pre == 1) rn = up ? rn + rm : rn - rm;
-  if(mode == 1) rd = load(Half | Nonsequential, rn);
-  if(mode == 0) store(Half | Nonsequential, rn, rd);
+  if(mode == 1) {
+    if(next()) { in.data = load(Half | Nonsequential, rn); if(stalled) return; }
+    if(next()) { idle(); if(stalled) return; }
+  }
+  if(mode == 0 && next()) { store(Half | Nonsequential, rn, r(d)); if(stalled) return; }
   if(pre == 0) rn = up ? rn + rm : rn - rm;
 
   if(pre == 0 || writeback) r(n) = rn;
-  if(mode == 1) r(d) = rd;
+  if(mode == 1) r(d) = in.data;
 }
 
 void ARM7TDMI::armInstructionMoveImmediateOffset
 (uint16_t immediate, uint8_t d, uint8_t n, uint8_t mode, uint8_t writeback, uint8_t byte, uint8_t up, uint8_t pre) {
   uint32_t rn = r(n);
-  uint32_t rd = r(d);
 
   if(pre == 1) rn = up ? rn + immediate : rn - immediate;
-  if(mode == 1) rd = load((byte ? Byte : Word) | Nonsequential, rn);
-  if(mode == 0) store((byte ? Byte : Word) | Nonsequential, rn, rd);
+  if(mode == 1) {
+    if(next()) { in.data = load((byte ? Byte : Word) | Nonsequential, rn); if(stalled) return; }
+    if(next()) { idle(); if(stalled) return; }
+  }
+  if(mode == 0 && next()) { store((byte ? Byte : Word) | Nonsequential, rn, r(d)); if(stalled) return; }
   if(pre == 0) rn = up ? rn + immediate : rn - immediate;
 
   if(pre == 0 || writeback) r(n) = rn;
-  if(mode == 1) r(d) = rd;
+  if(mode == 1) r(d) = in.data;
 }
 
 void ARM7TDMI::armInstructionMoveMultiple
 (uint16_t list, uint8_t n, uint8_t mode, uint8_t writeback, uint8_t type, uint8_t up, uint8_t pre) {
-  uint32_t rn = r(n);
   size_t bcount = std::bitset<16>(list).count();
-  if(pre == 0 && up == 1) rn = rn + 0;  //IA
-  if(pre == 1 && up == 1) rn = rn + 4;  //IB
-  if(pre == 1 && up == 0) rn = rn - bcount * 4 + 0;  //DB
-  if(pre == 0 && up == 0) rn = rn - bcount * 4 + 4;  //DA
+  if(next()) {
+    uint32_t rn = r(n);
+    if(pre == 0 && up == 1) rn = rn + 0;  //IA
+    if(pre == 1 && up == 1) rn = rn + 4;  //IB
+    if(pre == 1 && up == 0) rn = rn - bcount * 4 + 0;  //DB
+    if(pre == 0 && up == 0) rn = rn - bcount * 4 + 4;  //DA
+    in.address = rn;
 
-  if(writeback && mode == 1) {
-    if(up == 1) r(n) = r(n) + bcount * 4;  //IA,IB
-    if(up == 0) r(n) = r(n) - bcount * 4;  //DA,DB
+    if(writeback && mode == 1) {
+      if(up == 1) r(n) = r(n) + bcount * 4;  //IA,IB
+      if(up == 0) r(n) = r(n) - bcount * 4;  //DA,DB
+    }
+
+    in.mode = cpsr().m;
+    in.usr = false;
+    if(type && mode == 1 && !(list & 0x8000)) in.usr = true;
+    if(type && mode == 0) in.usr = true;
+    if(in.usr) cpsr().m = PSR::USR;
+
+    in.index = 0;
+    in.access = Nonsequential;
   }
 
-  uint8_t cpsrMode = cpsr().m;
-  bool usr = false;
-  if(type && mode == 1 && !(list & 0x8000)) usr = true;
-  if(type && mode == 0) usr = true;
-  if(usr) cpsr().m = PSR::USR;
-
-  unsigned sequential = Nonsequential;
-  for(unsigned m = 0; m < 16; ++m) {
-    if(!(list & 1 << m)) continue;
-    if(mode == 1) r(m) = read(Word | sequential, rn);
-    if(mode == 0) write(Word | sequential, rn, r(m));
-    rn += 4;
-    sequential = Sequential;
+  //in.index is the next register, in.address its address
+  if(next()) {
+    for(; in.index < 16; ++in.index) {
+      if(!(list & 1 << in.index)) continue;
+      if(mode == 1) {
+        uint32_t word = read(Word | in.access, in.address);
+        if(stalled) return;
+        r(in.index) = word;
+      }
+      if(mode == 0) { write(Word | in.access, in.address, r(in.index)); if(stalled) return; }
+      in.address += 4;
+      in.access = Sequential;
+    }
   }
 
-  if(usr) cpsr().m = cpsrMode;
+  if(next() && in.usr) cpsr().m = in.mode;
 
   if(mode) {
-    idle();
+    if(next()) { idle(); if(stalled) return; }
     if(type && (list & 0x8000) && cpsr().m != PSR::USR && cpsr().m != PSR::SYS) {
       cpsr() = spsr();
     }
@@ -1105,25 +905,31 @@ void ARM7TDMI::armInstructionMoveMultiple
 
 void ARM7TDMI::armInstructionMoveRegisterOffset
 (uint8_t m, uint8_t type, uint8_t shift, uint8_t d, uint8_t n, uint8_t mode, uint8_t writeback, uint8_t byte, uint8_t up, uint8_t pre) {
-  uint32_t rm = r(m);
-  uint32_t rd = r(d);
   uint32_t rn = r(n);
-  carry = cpsr().c;
+  if(next()) {
+    uint32_t rm = r(m);
+    carry = cpsr().c;
 
-  switch(type) {
-  case 0: rm = LSL(rm, shift); break;
-  case 1: rm = LSR(rm, shift ? (unsigned)shift : 32); break;
-  case 2: rm = ASR(rm, shift ? (unsigned)shift : 32); break;
-  case 3: rm = shift ? ROR(rm, shift) : RRX(rm); break;
+    switch(type) {
+    case 0: rm = LSL(rm, shift); break;
+    case 1: rm = LSR(rm, shift ? (unsigned)shift : 32); break;
+    case 2: rm = ASR(rm, shift ? (unsigned)shift : 32); break;
+    case 3: rm = shift ? ROR(rm, shift) : RRX(rm); break;
+    }
+    in.offset = rm;
   }
+  uint32_t rm = in.offset;
 
   if(pre == 1) rn = up ? rn + rm : rn - rm;
-  if(mode == 1) rd = load((byte ? Byte : Word) | Nonsequential, rn);
-  if(mode == 0) store((byte ? Byte : Word) | Nonsequential, rn, rd);
+  if(mode == 1) {
+    if(next()) { in.data = load((byte ? Byte : Word) | Nonsequential, rn); if(stalled) return; }
+    if(next()) { idle(); if(stalled) return; }
+  }
+  if(mode == 0 && next()) { store((byte ? Byte : Word) | Nonsequential, rn, r(d)); if(stalled) return; }
   if(pre == 0) rn = up ? rn + rm : rn - rm;
 
   if(pre == 0 || writeback) r(n) = rn;
-  if(mode == 1) r(d) = rd;
+  if(mode == 1) r(d) = in.data;
 }
 
 void ARM7TDMI::armInstructionMoveToRegisterFromStatus
@@ -1147,8 +953,21 @@ void ARM7TDMI::armInstructionMoveToStatusFromRegister
 void ARM7TDMI::armInstructionMultiply
 (uint8_t m, uint8_t s, uint8_t n, uint8_t d, uint8_t save, uint8_t accumulate) {
   if (save) {}
-  if(accumulate) idle();
-  r(d) = MUL(accumulate ? r(n) : 0, r(m), r(s));
+  uint32_t multiplier = r(s);
+  if(next()) {
+    in.index = accumulate + 1;
+    if(multiplier >>  8 && multiplier >>  8 != 0xffffff) ++in.index;
+    if(multiplier >> 16 && multiplier >> 16 !=   0xffff) ++in.index;
+    if(multiplier >> 24 && multiplier >> 24 !=     0xff) ++in.index;
+  }
+  if(next()) { idles(); if(stalled) return; }
+
+  uint32_t product = (accumulate ? r(n) : 0) + r(m) * multiplier;
+  if(opcode & 1 << 20) {
+    cpsr().z = product == 0;
+    cpsr().n = product >> 31;
+  }
+  r(d) = product;
 }
 
 void ARM7TDMI::armInstructionMultiplyLong
@@ -1156,20 +975,23 @@ void ARM7TDMI::armInstructionMultiplyLong
   uint64_t rm = r(m);
   uint64_t rs = r(s);
 
-  idle();
-  idle();
-  if(accumulate) idle();
+  if(next()) {
+    in.index = accumulate + 2;
+    if(sign) {
+      if(rs >>  8 && rs >>  8 != 0xffffff) ++in.index;
+      if(rs >> 16 && rs >> 16 !=   0xffff) ++in.index;
+      if(rs >> 24 && rs >> 24 !=     0xff) ++in.index;
+    } else {
+      if(rs >>  8) ++in.index;
+      if(rs >> 16) ++in.index;
+      if(rs >> 24) ++in.index;
+    }
+  }
+  if(next()) { idles(); if(stalled) return; }
 
   if(sign) {
-    if(rs >>  8 && rs >>  8 != 0xffffff) idle();
-    if(rs >> 16 && rs >> 16 !=   0xffff) idle();
-    if(rs >> 24 && rs >> 24 !=     0xff) idle();
     rm = (int32_t)rm;
     rs = (int32_t)rs;
-  } else {
-    if(rs >>  8) idle();
-    if(rs >> 16) idle();
-    if(rs >> 24) idle();
   }
 
   uint64_t rd = rm * rs;
@@ -1193,236 +1015,25 @@ void ARM7TDMI::armInstructionUndefined() {
   exception(PSR::UND, 0x04);
 }
 
-void ARM7TDMI::thumbInstructionALU
-(uint8_t d, uint8_t m, uint8_t mode) {
-  switch(mode) {
-  case  0: r(d) = BIT(r(d) & r(m)); break;  //AND
-  case  1: r(d) = BIT(r(d) ^ r(m)); break;  //EOR
-  case  2: r(d) = BIT(LSL(r(d), r(m))); break;  //LSL
-  case  3: r(d) = BIT(LSR(r(d), r(m))); break;  //LSR
-  case  4: r(d) = BIT(ASR(r(d), r(m))); break;  //ASR
-  case  5: r(d) = ADD(r(d), r(m), cpsr().c); break;  //ADC
-  case  6: r(d) = SUB(r(d), r(m), cpsr().c); break;  //SBC
-  case  7: r(d) = BIT(ROR(r(d), r(m))); break;  //ROR
-  case  8:        BIT(r(d) & r(m)); break;  //TST
-  case  9: r(d) = SUB(0, r(m), 1); break;  //NEG
-  case 10:        SUB(r(d), r(m), 1); break;  //CMP
-  case 11:        ADD(r(d), r(m), 0); break;  //CMN
-  case 12: r(d) = BIT(r(d) | r(m)); break;  //ORR
-  case 13: r(d) = MUL(0, r(m), r(d)); break;  //MUL
-  case 14: r(d) = BIT(r(d) & ~r(m)); break;  //BIC
-  case 15: r(d) = BIT(~r(m)); break;  //MVN
-  }
-}
-
-void ARM7TDMI::thumbInstructionALUExtended
-(uint8_t d, uint8_t m, uint8_t mode) {
-  switch(mode) {
-  case 0: r(d) = r(d) + r(m); break;  //ADD
-  case 1: SUB(r(d), r(m), 1); break;  //SUBS
-  case 2: r(d) = r(m); break;  //MOV
-  }
-}
-
-void ARM7TDMI::thumbInstructionAddRegister
-(uint8_t immediate, uint8_t d, uint8_t mode) {
-  switch(mode) {
-  case 0: r(d) = (r(15) & ~3) + immediate * 4; break;  //ADD pc
-  case 1: r(d) = r(13) + immediate * 4; break;  //ADD sp
-  }
-}
-
-void ARM7TDMI::thumbInstructionAdjustImmediate
-(uint8_t d, uint8_t n, uint8_t immediate, uint8_t mode) {
-  switch(mode) {
-  case 0: r(d) = ADD(r(n), immediate, 0); break;  //ADD
-  case 1: r(d) = SUB(r(n), immediate, 1); break;  //SUB
-  }
-}
-
-void ARM7TDMI::thumbInstructionAdjustRegister
-(uint8_t d, uint8_t n, uint8_t m, uint8_t mode) {
-  switch(mode) {
-  case 0: r(d) = ADD(r(n), r(m), 0); break;  //ADD
-  case 1: r(d) = SUB(r(n), r(m), 1); break;  //SUB
-  }
-}
-
-void ARM7TDMI::thumbInstructionAdjustStack
-(uint8_t immediate, uint8_t mode) {
-  switch(mode) {
-  case 0: r(13) = r(13) + immediate * 4; break;  //ADD
-  case 1: r(13) = r(13) - immediate * 4; break;  //SUB
-  }
-}
-
-void ARM7TDMI::thumbInstructionBranchExchange(uint8_t m) {
-  uint32_t address = r(m);
-  cpsr().t = address & 1;
-  r(15) = address;
-}
-
-void ARM7TDMI::thumbInstructionBranchFarPrefix
-(uint16_t displacement) {
-  r(14) = r(15) + (signextend<int16_t,11>(displacement) * 2 << 11);
-}
-
-void ARM7TDMI::thumbInstructionBranchFarSuffix
-(uint16_t displacement) {
-  r(15) = r(14) + (displacement * 2);
-  r(14) = pipeline.decode.address | 1;
-}
-
-void ARM7TDMI::thumbInstructionBranchNear
-(uint16_t displacement) {
-  r(15) = r(15) + signextend<int16_t,11>(displacement) * 2;
-}
-
-void ARM7TDMI::thumbInstructionBranchTest
-(int8_t displacement, uint8_t condition) {
-  if(!TST(condition)) return;
-  r(15) = r(15) + displacement * 2;
-}
-
-void ARM7TDMI::thumbInstructionImmediate
-(uint8_t immediate, uint8_t d, uint8_t mode) {
-  switch(mode) {
-  case 0: r(d) = BIT(immediate); break;  //MOV
-  case 1:        SUB(r(d), immediate, 1); break;  //CMP
-  case 2: r(d) = ADD(r(d), immediate, 0); break;  //ADD
-  case 3: r(d) = SUB(r(d), immediate, 1); break;  //SUB
-  }
-}
-
-void ARM7TDMI::thumbInstructionLoadLiteral
-(uint8_t displacement, uint8_t d) {
-  uint32_t address = (r(15) & ~3) + (displacement << 2);
-  r(d) = load(Word | Nonsequential, address);
-}
-
-void ARM7TDMI::thumbInstructionMoveByteImmediate
-(uint8_t d, uint8_t n, uint8_t offset, uint8_t mode) {
-  switch(mode) {
-  case 0: store(Byte | Nonsequential, r(n) + offset, r(d)); break;  //STRB
-  case 1: r(d) = load(Byte | Nonsequential, r(n) + offset); break;  //LDRB
-  }
-}
-
-void ARM7TDMI::thumbInstructionMoveHalfImmediate
-(uint8_t d, uint8_t n, uint8_t offset, uint8_t mode) {
-  switch(mode) {
-  case 0: store(Half | Nonsequential, r(n) + offset * 2, r(d)); break;  //STRH
-  case 1: r(d) = load(Half | Nonsequential, r(n) + offset * 2); break;  //LDRH
-  }
-}
-
-void ARM7TDMI::thumbInstructionMoveMultiple
-(uint8_t list, uint8_t n, uint8_t mode) {
-  uint32_t rn = r(n);
-
-  for(unsigned m = 0; m < 8; ++m) {
-    if(!(list & 1 << m)) continue;
-    switch(mode) {
-    case 0: write(Word | Nonsequential, rn, r(m)); break;  //STMIA
-    case 1: r(m) = read(Word | Nonsequential, rn); break;  //LDMIA
-    }
-    rn += 4;
-  }
-
-  if(mode == 0 || !(list & 1 << n)) r(n) = rn;
-  if(mode == 1) idle();
-}
-
-void ARM7TDMI::thumbInstructionMoveRegisterOffset
-(uint8_t d, uint8_t n, uint8_t m, uint8_t mode) {
-  switch(mode) {
-  case 0: store(Word | Nonsequential, r(n) + r(m), r(d)); break;  //STR
-  case 1: store(Half | Nonsequential, r(n) + r(m), r(d)); break;  //STRH
-  case 2: store(Byte | Nonsequential, r(n) + r(m), r(d)); break;  //STRB
-  case 3: r(d) = load(Byte | Nonsequential | Signed, r(n) + r(m)); break;  //LDSB
-  case 4: r(d) = load(Word | Nonsequential, r(n) + r(m)); break;  //LDR
-  case 5: r(d) = load(Half | Nonsequential, r(n) + r(m)); break;  //LDRH
-  case 6: r(d) = load(Byte | Nonsequential, r(n) + r(m)); break;  //LDRB
-  case 7: r(d) = load(Half | Nonsequential | Signed, r(n) + r(m)); break;  //LDSH
-  }
-}
-
-void ARM7TDMI::thumbInstructionMoveStack
-(uint8_t immediate, uint8_t d, uint8_t mode) {
-  switch(mode) {
-  case 0: store(Word | Nonsequential, r(13) + immediate * 4, r(d)); break;  //STR
-  case 1: r(d) = load(Word | Nonsequential, r(13) + immediate * 4); break;  //LDR
-  }
-}
-
-void ARM7TDMI::thumbInstructionMoveWordImmediate
-(uint8_t d, uint8_t n, uint8_t offset, uint8_t mode) {
-  switch(mode) {
-  case 0: store(Word | Nonsequential, r(n) + offset * 4, r(d)); break;  //STR
-  case 1: r(d) = load(Word | Nonsequential, r(n) + offset * 4); break;  //LDR
-  }
-}
-
-void ARM7TDMI::thumbInstructionShiftImmediate
-(uint8_t d, uint8_t m, uint8_t immediate, uint8_t mode) {
-  switch(mode) {
-  case 0: r(d) = BIT(LSL(r(m), immediate)); break;  //LSL
-  case 1: r(d) = BIT(LSR(r(m), immediate ? (unsigned)immediate : 32)); break;  //LSR
-  case 2: r(d) = BIT(ASR(r(m), immediate ? (unsigned)immediate : 32)); break;  //ASR
-  }
-}
-
-void ARM7TDMI::thumbInstructionSoftwareInterrupt(uint8_t immediate) {
-  if (immediate) {}
-  exception(PSR::SVC, 0x08);
-}
-
-void ARM7TDMI::thumbInstructionStackMultiple
-(uint8_t list, uint8_t lrpc, uint8_t mode) {
-  uint32_t sp = 0;
-  size_t bcount = std::bitset<8>(list).count();
-  switch(mode) {
-  case 0: sp = r(13) - (bcount + lrpc) * 4; break;  //PUSH
-  case 1: sp = r(13);  //POP
-  }
-
-  unsigned sequential = Nonsequential;
-  for(unsigned m = 0; m < 8; ++m) {
-    if(!(list & 1 << m)) continue;
-    switch(mode) {
-    case 0: write(Word | sequential, sp, r(m)); break;  //PUSH
-    case 1: r(m) = read(Word | sequential, sp); break;  //POP
-    }
-    sp += 4;
-    sequential = Sequential;
-  }
-
-  if(lrpc) {
-    switch(mode) {
-    case 0: write(Word | sequential, sp, r(14)); break;  //PUSH
-    case 1: r(15) = read(Word | sequential, sp); break;  //POP
-    }
-    sp += 4;
-  }
-
-  if(mode == 1) {
-    idle();
-    r(13) = r(13) + (bcount + lrpc) * 4;  //POP
-  } else {
-    pipeline.nonsequential = true;
-    r(13) = r(13) - (bcount + lrpc) * 4;  //PUSH
-  }
-}
-
-void ARM7TDMI::thumbInstructionUndefined() {
-  exception(PSR::UND, 0x04);
-}
-
 void ARM7TDMI::serialize(serializer& s) {
   processor.serialize(s);
   pipeline.serialize(s);
   s.boolean(carry);
   s.boolean(irq);
+
+  if(s.version >= 0x00020104) {
+    s.integer(opcode);
+    s.integer(in.address);
+    s.integer(in.data);
+    s.integer(in.offset);
+    s.integer(in.step);
+    s.integer(in.index);
+    s.integer(in.mode);
+    s.integer(in.access);
+    s.boolean(in.reload);
+    s.boolean(in.skip);
+    s.boolean(in.usr);
+  }
 }
 
 void ARM7TDMI::Processor::serialize(serializer& s) {
@@ -1493,17 +1104,19 @@ void ARM7TDMI::PSR::serialize(serializer& s) {
 }
 
 void ARM7TDMI::Pipeline::serialize(serializer& s) {
+  //older states have a THUMB flag after each instruction, always clear
+  bool thumb = false;
   s.integer(reload);
   s.integer(nonsequential);
   s.integer(fetch.address);
   s.integer(fetch.instruction);
-  s.boolean(fetch.thumb);
+  if(s.version < 0x00020104) s.boolean(thumb);
   s.integer(decode.address);
   s.integer(decode.instruction);
-  s.boolean(decode.thumb);
+  if(s.version < 0x00020104) s.boolean(thumb);
   s.integer(execute.address);
   s.integer(execute.instruction);
-  s.boolean(execute.thumb);
+  if(s.version < 0x00020104) s.boolean(thumb);
 }
 
 #undef _s
@@ -1513,7 +1126,6 @@ void ARM7TDMI::Pipeline::serialize(serializer& s) {
 
 ARM7TDMI::ARM7TDMI() {
   armInitialize();
-  thumbInitialize();
 }
 
 void ARM7TDMI::power() {
@@ -1522,6 +1134,8 @@ void ARM7TDMI::power() {
   pipeline = {};
   carry = 0;
   irq = 0;
+  in = {};
+  stalled = false;
   cpsr().f = 1;
   exception(PSR::SVC, 0x00);
 }

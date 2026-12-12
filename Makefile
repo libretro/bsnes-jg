@@ -9,7 +9,6 @@ DESCRIPTION := bsnes-jg is a cycle accurate emulator for the Super \
 
 FLAGS := -std=c++11
 FLAGS_C99 := -std=c99
-FLAGS_CO := -std=c89
 FLAGS_GB := -std=gnu11
 
 SRCDIR := $(SOURCEDIR)/src
@@ -55,13 +54,12 @@ INCLUDES_BIN = $(INCLUDES_JG) $(CFLAGS_SDL3) $(CFLAGS_SAMPLERATE)
 LIBS_BIN = $(LIBS_SDL3) $(LIBS_SAMPLERATE)
 
 # TODO: Use -Wstrict-overflow=5 which is the highest level
-WARNINGS_MIN := $(WARNINGS_DEF) -Wformat=2 -Wstrict-overflow=2
-WARNINGS_ALL := $(WARNINGS_MIN) -Wmissing-noreturn -Wcast-align -Wcast-qual
+WARNINGS_ALL := $(WARNINGS_DEF) -Wformat=2 -Wstrict-overflow=2 \
+	-Wmissing-noreturn -Wcast-align -Wcast-qual
 WARNINGS_CXX := $(WARNINGS_ALL) -Wnon-virtual-dtor -Woverloaded-virtual
 WARNINGS_C := $(WARNINGS_ALL) -Wmissing-prototypes -pedantic
 
 WARNINGS := $(WARNINGS_CXX) -pedantic
-WARNINGS_CO := $(WARNINGS_MIN) -Wmissing-prototypes
 WARNINGS_ICD := $(WARNINGS_CXX)
 WARNINGS_GB := -Wall -Wno-missing-braces -Wno-multichar -Wno-unused-result
 
@@ -80,8 +78,6 @@ CSRCS := deps/gb/apu.c \
 	deps/gb/sm83_cpu.c \
 	deps/gb/timing.c \
 	deps/gb/workboy.c \
-	deps/libco/libco.c \
-	deps/snes_ntsc/snes_ntsc.c \
 	deps/snes_spc/spc_dsp.c
 
 CXXSRCS := deps/byuuML/byuuML.cpp \
@@ -137,13 +133,10 @@ CXXSRCS := deps/byuuML/byuuML.cpp \
 	src/sufamiturbo.cpp \
 	src/system.cpp
 
-# TODO: Do we need this?
-# https://github.com/defparam/21FX
-#	src/expansion/21fx.cpp \
-
 BINSRCS := $(EXAMPLE)/example.cpp
 
-JGSRCS := jg.cpp
+JGSRCS := deps/snes_ntsc/snes_ntsc.c \
+	jg.cpp
 
 # Assets
 DATA_BASE := Database/boards.bml \
@@ -164,7 +157,6 @@ endif
 # Dependency commands
 BUILD_BML = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS))
 BUILD_C99 = $(call COMPILE_C, $(FLAGS_C99) $(WARNINGS_C))
-BUILD_CO = $(call COMPILE_C, $(FLAGS_CO) $(WARNINGS_CO))
 BUILD_ICD = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS_ICD) $(INCLUDES))
 BUILD_GB = $(call COMPILE_C, $(FLAGS_GB) $(WARNINGS_GB) $(CPPFLAGS_GB))
 
@@ -184,11 +176,6 @@ all: $(TARGET)
 $(OBJDIR)/deps/byuuML/%.o: $(DEPDIR)/byuuML/%.$(EXT) $(PREREQ)
 	$(call COMPILE_INFO,$(BUILD_BML))
 	@$(BUILD_BML)
-
-# libco rules
-$(OBJDIR)/deps/libco/%.o: $(DEPDIR)/libco/%.c $(PREREQ)
-	$(call COMPILE_INFO,$(BUILD_CO))
-	@$(BUILD_CO)
 
 # Game Boy rules
 $(OBJDIR)/deps/gb/%.o: $(DEPDIR)/gb/%.c $(PREREQ)
@@ -228,7 +215,6 @@ install-data: all
 install-docs::
 	cp $(DEPDIR)/byuuML/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-byuuML
 	cp $(DEPDIR)/gb/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-gb
-	cp $(DEPDIR)/libco/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-libco
 	cp $(DEPDIR)/snes_ntsc/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-ntsc
 	cp $(DEPDIR)/snes_spc/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-spc
 

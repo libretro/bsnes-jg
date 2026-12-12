@@ -37,15 +37,8 @@ void Event::serialize(serializer& s) {
 
 Event event;
 
-void Event::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    event.main();
-  }
+static void Run() {
+  event.main();
 }
 
 void Event::main() {
@@ -65,7 +58,6 @@ void Event::main() {
   }
 
   step(1);
-  synchronizeCPU();
 }
 
 void Event::step(unsigned clocks) {
@@ -81,7 +73,7 @@ void Event::unload() {
 }
 
 void Event::power() {
-  create(Enter, 1);
+  attach(Run, 1);
 
   //DIP switches 0-3 control the time: 3 minutes + 0-15 extra minutes
   timer = (3 + (dip.value & 15)) * 60;  //in seconds

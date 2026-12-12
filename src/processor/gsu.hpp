@@ -151,6 +151,21 @@ struct GSU {
   virtual uint8_t read(unsigned, uint8_t = 0x00) = 0;
   virtual void write(unsigned, uint8_t) = 0;
 
+  //an instruction stops when something it calls steps the GSU level with the
+  //CPU: stalled is set and it returns. run again, it skips the parts it had
+  //finished and calls the one that stalled again, which carries on from
+  //where it had got to. a part that stalls changes nothing after it
+  struct Temporaries {
+    uint8_t opcode;
+    uint8_t step;   //parts the instruction finished before it stalled
+    uint8_t mode;   //alt flags, or whether a branch is taken, as it began
+    uint8_t data;
+    uint8_t calls;  //parts reached by the current run
+  } in;
+  bool stalled;
+
+  inline bool next();
+
   void power();
 
   void instructionADD_ADC(unsigned);
@@ -204,6 +219,12 @@ struct GSU {
   void disassembleALT2(char*);
   void disassembleALT3(char*);
 };
+
+//true for the next part of the instruction, unless it finished that part
+//before it last stalled
+bool GSU::next() {
+  return in.calls++ >= in.step;
+}
 
 GSU::Register::operator unsigned() const {
   return data;

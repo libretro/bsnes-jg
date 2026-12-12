@@ -29,7 +29,6 @@ struct HitachiDSP : Processor::HG51B, Thread {
   ReadableMemory rom;
   WritableMemory ram;
 
-  void synchronizeCPU();
   void step(unsigned) override;
   void halt() override;
 
@@ -69,6 +68,9 @@ struct HitachiDSP : Processor::HG51B, Thread {
   unsigned Frequency;
   unsigned Roms;
   bool Mapping;
+
+private:
+  bool stepped;  //the step that stalled had finished: called again, it returns
 };
 
 extern HitachiDSP hitachidsp;

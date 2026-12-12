@@ -237,9 +237,6 @@ void SPC7110::dcuLoadAddress() {
 }
 
 void SPC7110::dcuBeginTransfer() {
-  if(dcuMode == 3) return;  //invalid mode
-
-  addClocks(20);
   decompressor->initialize(dcuMode, dcuAddress);
   decompressor->decode();
 
@@ -341,8 +338,6 @@ void SPC7110::dataPortIncrement481a() {
 }
 
 void SPC7110::aluMultiply() {
-  addClocks(30);
-
   if(r482e & 1) {
     //signed 16-bit x 16-bit multiplication
     int16_t r0 = (int16_t)(r4824 | r4825 << 8);
@@ -369,8 +364,6 @@ void SPC7110::aluMultiply() {
 }
 
 void SPC7110::aluDivide() {
-  addClocks(40);
-
   if(r482e & 1) {
     //signed 32-bit x 16-bit division
     int32_t dividend = (int32_t)(r4820 | r4821 << 8 | r4822 << 16 | r4823 << 24);
@@ -477,6 +470,7 @@ void SPC7110::serialize(serializer& s) {
 
   s.integer(mulPending);
   s.integer(divPending);
+  if(s.version >= 0x00020104) s.integer(busy);
 
   s.integer(r4830);
   s.integer(r4831);
@@ -495,31 +489,39 @@ SPC7110::~SPC7110() {
   delete decompressor;
 }
 
-void SPC7110::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
-[[noreturn]] static void Enter() {
-  while(true) {
-    scheduler.synchronize();
-    spc7110.main();
-  }
+static void Run() {
+  spc7110.main();
 }
 
 void SPC7110::main() {
-  if(dcuPending) { dcuPending = 0; dcuBeginTransfer(); }
-  if(mulPending) { mulPending = 0; aluMultiply(); }
-  if(divPending) { divPending = 0; aluDivide(); }
-  addClocks(1);
+  //complete the operation whose clocks have elapsed, then carry on in order
+  switch(busy) {
+    case Busy::DCU: dcuBeginTransfer(); break;
+    case Busy::Multiply: aluMultiply(); break;
+    case Busy::Divide: aluDivide(); break;
+  }
+
+  if(busy < Busy::DCU && dcuPending) {
+    dcuPending = 0;
+    if(dcuMode != 3) { busy = Busy::DCU; return step(20); }  //mode 3 is invalid
+  }
+  if(busy < Busy::Multiply && mulPending) {
+    mulPending = 0;
+    busy = Busy::Multiply;
+    return step(30);
+  }
+  if(busy < Busy::Divide && divPending) {
+    divPending = 0;
+    busy = Busy::Divide;
+    return step(40);
+  }
+
+  busy = Busy::None;
+  step(1);
 }
 
 void SPC7110::step(unsigned clocks) {
   clock += clocks * (uint64_t)cpu.frequency;
-}
-
-void SPC7110::addClocks(unsigned clocks) {
-  step(clocks);
-  synchronizeCPU();
 }
 
 void SPC7110::unload() {
@@ -530,7 +532,7 @@ void SPC7110::unload() {
 }
 
 void SPC7110::power() {
-  create(Enter, 21477272);
+  attach(Run, 21477272);
 
   r4801 = 0x00;
   r4802 = 0x00;
@@ -578,6 +580,7 @@ void SPC7110::power() {
 
   mulPending = 0;
   divPending = 0;
+  busy = Busy::None;
 
   r4830 = 0x00;
   r4831 = 0x00;

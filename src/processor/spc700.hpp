@@ -35,15 +35,16 @@ struct SPC700 {
   virtual void idle() = 0;
   virtual uint8_t read(uint16_t) = 0;
   virtual void write(uint16_t, uint8_t) = 0;
-  virtual bool synchronizing() const = 0;
 
   void power();
+  void execute();
 
   alwaysinline uint8_t fetch();
   alwaysinline uint8_t load(uint8_t);
   alwaysinline void store(uint8_t, uint8_t);
   alwaysinline uint8_t pull();
   alwaysinline void push(uint8_t);
+  alwaysinline bool next();
 
   void instruction();
 
@@ -164,6 +165,20 @@ struct SPC700 {
     bool wait = 0;
     bool stop = 0;
   } r;
+
+  //when a bus access has to wait, the bus sets stalled and the instruction
+  //returns. run again, it skips the accesses it had made and calls the one
+  //that stalled again. what it had worked out is kept here; a stalled read
+  //returns 0, so a temporary it goes into is set again or left as it was
+  struct Temporaries {
+    uint8_t opcode;
+    uint8_t step;     //bus accesses made before the instruction stalled
+    uint8_t operand;
+    uint16_t address;
+    uint16_t data;
+    uint8_t calls;    //bus accesses reached by the current run
+  } t;
+  bool stalled;
 };
 
 SPC700::Flags::operator unsigned() const {

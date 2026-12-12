@@ -37,7 +37,6 @@ struct CPU : Processor::WDC65816, Thread, PPUcounter {
   inline bool interruptPending() const override;
   inline bool refresh() const;
   inline uint8_t pio() const;
-  inline bool synchronizing() const override;
   inline bool flip(bool&, bool);
   inline bool lower(bool&);
   inline bool raise(bool&, bool);
@@ -53,6 +52,39 @@ struct CPU : Processor::WDC65816, Thread, PPUcounter {
   inline bool dmaEnable();
   inline bool hdmaEnable();
   inline bool hdmaActive();
+
+  //where an access, DMA or HDMA had got to when the end of a frame stopped
+  //the CPU, so that it carries on there. phases count what's done
+  struct Edge {
+    uint8_t phase;
+    bool mode;       //HDMA setup or run
+    uint8_t clocks;  //of the step being taken
+  };
+  struct Progress {
+    uint8_t access;     //of read(), write() or idle()
+    uint8_t speed;      //clocks of the access's first step
+    uint8_t data;       //read, or to write
+    uint32_t address;
+    Edge edge[2];       //dmaEdge() from an access, and from inside a DMA
+    uint8_t dma;        //dmaRun()
+    uint8_t dmaChannel;
+    uint8_t dmaPart;    //of the channel's DMA
+    uint8_t dmaIndex;
+    uint8_t hdma;       //hdmaSetup(), hdmaRun()
+    uint8_t hdmaChannel;
+    uint8_t hdmaPart;   //of the channel's HDMA
+    uint8_t hdmaIndex;
+    uint8_t reload;     //hdmaReload()
+    uint8_t transfer;   //transfer(), or readA()
+    uint32_t addressA;
+    uint8_t addressB;
+    bool valid;
+    uint8_t ticks;      //made by the step that was stopped
+    uint8_t reset;      //steps of the reset sequence
+  } progress;
+
+  struct Task { enum : unsigned { Next, Wait, Stop, Execute, Interrupt, Reset }; };
+  uint8_t task;
 
   void dmaRun();
   void hdmaReset();
@@ -76,13 +108,20 @@ struct CPU : Processor::WDC65816, Thread, PPUcounter {
   inline unsigned dmaCounter() const;
   inline unsigned joypadCounter() const;
 
-  alwaysinline void stepOnce();
-  inline void step(unsigned);
+  alwaysinline bool stepOnce(unsigned);
+  alwaysinline void stepEdges();
+  void step(unsigned);
   template<unsigned, bool> void step();
+  template<unsigned, bool> void stepCarry();
+  template<unsigned, bool> alwaysinline void stepRest();
   void scanline();
 
   inline void aluEdge();
-  inline void dmaEdge();
+  //nothing to do unless a DMA or HDMA is pending, active or in progress
+  alwaysinline void dmaEdge(Edge& e) {
+    if(e.phase || status.dmaActive || status.dmaPending || status.hdmaPending) dmaEdgeRun(e);
+  }
+  void dmaEdgeRun(Edge&);
   inline bool hdmaRequested() const;
 
   inline void nmiPoll();
@@ -144,7 +183,7 @@ private:
     bool dmaPending = 0;
     bool hdmaPending = 0;
     bool hdmaMode = 0;  //0 = init, 1 = run
-    bool dmaTransferring = 0;  //inside the DMA channel loop; never set across an instruction, so not serialized
+    bool dmaTransferring = 0;  //inside the DMA channel loop
 
     unsigned autoJoypadCounter = 33;  //state machine; 4224 / 128 = 33 (inactive)
 
@@ -204,14 +243,8 @@ private:
   } alu;
 
   struct Channel {
-    template<unsigned, bool> inline void step();
-    inline void edge();
-
     inline bool validA(uint32_t);
     inline uint8_t readA(uint32_t);
-    inline uint8_t readB(uint8_t, bool);
-    inline void writeA(uint32_t, uint8_t);
-    inline void writeB(uint8_t, uint8_t, bool);
     inline void transfer(uint32_t, uint8_t);
 
     inline void dmaRun();
