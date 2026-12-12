@@ -35,6 +35,7 @@ void ArmDSP::sleep() {
 
 uint32_t ArmDSP::get(unsigned mode, uint32_t addr) {
   step(1);
+  if(stalled) return 0;
 
   static auto memory = [&](const uint8_t* mem, unsigned _mode, uint32_t _addr) -> uint32_t {
     if(_mode & Word) {
@@ -76,6 +77,7 @@ uint32_t ArmDSP::get(unsigned mode, uint32_t addr) {
 
 void ArmDSP::set(unsigned mode, uint32_t addr, uint32_t word) {
   step(1);
+  if(stalled) return;
 
   static auto memory = [](uint8_t *mem, unsigned _mode, uint32_t _addr, uint32_t shrt) {
     if(_mode & Word) {
@@ -141,49 +143,63 @@ void ArmDSP::serialize(serializer& s) {
   s.integer(bridge.reset);
   s.integer(bridge.ready);
   s.integer(bridge.signal);
+
+  if(s.version >= 0x00020104) {
+    s.integer(task);
+    s.boolean(stepped);
+  }
 }
 
 ArmDSP armdsp;
 
-void ArmDSP::synchronizeCPU() {
-  if(clock >= 0) scheduler.resume(cpu.thread);
-}
-
-[[noreturn]] static void Enter() {
-  armdsp.boot();
-  while(true) {
-    scheduler.synchronize();
-    armdsp.main();
-  }
+void ArmDSP::Run() {
+  armdsp.main();
 }
 
 void ArmDSP::unload() {
   destroy();
 }
 
-void ArmDSP::boot() {
-  //reset hold delay
-  while(bridge.reset) {
-    step(1);
-    continue;
-  }
-
-  //reset sequence delay
-  if(bridge.ready == false) {
-    step(65536);
-    bridge.ready = true;
-  }
-}
-
+//runs until it has caught up with the CPU, carrying on with what stalled
 void ArmDSP::main() {
-  processor.cpsr.t = 0;  //force ARM mode
-  instruction();
+  stalled = false;
+  do {
+    if(task == Task::Next) {
+      if(bridge.reset) task = Task::Hold;
+      else if(!bridge.ready) task = Task::Boot;
+      else {
+        task = Task::Execute;
+        in.step = 0;
+        processor.cpsr.t = 0;  //force ARM mode
+      }
+    }
+
+    switch(task) {
+    case Task::Hold: step(1); break;  //reset hold delay
+    case Task::Boot:  //reset sequence delay
+      step(65536);
+      if(!stalled) bridge.ready = true;
+      break;
+    case Task::Execute:
+      in.calls = 0;
+      instruction();
+      if(stalled) in.step = in.calls - 1;
+      break;
+    }
+    if(!stalled) task = Task::Next;
+  } while(!stalled);
 }
 
+//a step that brings the ARM level with the CPU stalls it. it's done: when
+//the ARM carries on, the same call returns without stepping again
 void ArmDSP::step(unsigned clocks) {
+  if(stepped) {
+    stepped = false;
+    return;
+  }
   if(bridge.timer) --bridge.timer;
   clock += clocks * (uint64_t)cpu.frequency;
-  synchronizeCPU();
+  if(clock >= 0) stepped = stalled = true;
 }
 
 //MMIO: 00-3f,80-bf:3800-38ff
@@ -239,7 +255,9 @@ void ArmDSP::power() {
 
 void ArmDSP::reset() {
   ARM7TDMI::power();
-  create(Enter, Frequency);
+  attach(Run, Frequency);
+  task = Task::Next;
+  stepped = false;
 
   bridge.ready = false;
   bridge.signal = false;

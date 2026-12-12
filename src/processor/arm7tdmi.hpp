@@ -60,6 +60,7 @@ struct ARM7TDMI {
   inline bool exception() const;
 
   void idle();
+  void idles();
   uint32_t read(unsigned, uint32_t);
   uint32_t load(unsigned, uint32_t);
   void write(unsigned, uint32_t, uint32_t);
@@ -70,7 +71,6 @@ struct ARM7TDMI {
   uint32_t BIT(uint32_t);
   uint32_t LSL(uint32_t, uint8_t);
   uint32_t LSR(uint32_t, uint8_t);
-  uint32_t MUL(uint32_t, uint32_t, uint32_t);
   uint32_t ROR(uint32_t, uint8_t);
   uint32_t RRX(uint32_t);
   uint32_t SUB(uint32_t, uint32_t, bool);
@@ -192,6 +192,26 @@ struct ARM7TDMI {
   uint32_t opcode;
   bool carry;
   bool irq;
+
+  //anything that steps can stop there when the ARM has caught up with the
+  //CPU: stalled is set and everything returns. run again, an instruction
+  //skips the parts it had finished, which it counts with next()
+  struct Temporaries {
+    uint32_t address;  //of the next transfer of a block
+    uint32_t data;     //loaded
+    uint32_t offset;   //shifted register offset
+    uint8_t step;      //parts the instruction finished before it stalled
+    uint8_t calls;     //parts reached by the current run
+    uint8_t index;     //next register of a block, or idle cycles left
+    uint8_t mode;      //processor mode a block transfer began in
+    uint8_t access;    //sequential or not
+    bool reload;       //the pipeline was reloaded
+    bool skip;         //the instruction doesn't execute
+    bool usr;          //a block transfer uses the user registers
+  } in;
+  bool stalled;
+
+  inline bool next() { return in.calls++ >= in.step; }
 
   std::function<void (uint32_t opcode)> armInstruction[4096];
 
