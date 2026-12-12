@@ -1215,7 +1215,7 @@ void WDC65816::Interrupt(r16 vector) {
 void WDC65816::instructionStop() {
   if(next()) r.stp = true;
   if(next()) {
-    while(in.pending || (r.stp && !synchronizing())) {
+    while(in.pending || r.stp) {
       if(!in.pending) lastCycle();
       in.pending = true;
       idle(); if(stalled) return;
@@ -1227,7 +1227,7 @@ void WDC65816::instructionStop() {
 void WDC65816::instructionWait() {
   if(next()) r.wai = true;
   if(next()) {
-    while(in.pending || (r.wai && !synchronizing())) {
+    while(in.pending || r.wai) {
       if(!in.pending) lastCycle();
       in.pending = true;
       idle(); if(stalled) return;

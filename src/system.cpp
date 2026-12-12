@@ -58,17 +58,15 @@
 namespace SuperFamicom {
 
 System system;
-Scheduler scheduler;
 
-serializer System::serialize(bool synchronize) {
-  //deterministic serialization (synchronize=false) is only possible with select libco methods
-  if(!co_serializable()) synchronize = true;
-
-  if(!information.serializeSize[synchronize]) return {};  //should never occur
-  if(synchronize) runToSave();
+//a state holds everything every chip is in the middle of, so it can be taken
+//at the end of any frame and carries on exactly as if it hadn't been
+serializer System::serialize() {
+  if(!information.serializeSize) return {};  //should never occur
 
   unsigned signature = serializerVersion; // previously 0x31545342
-  unsigned serializeSize = information.serializeSize[synchronize];
+  unsigned serializeSize = information.serializeSize;
+  bool synchronize = true;  //older states with this clear held libco stacks
   char version[16] = {};
   char description[512] = {};
   bool placeholder = false;
@@ -83,7 +81,7 @@ serializer System::serialize(bool synchronize) {
   s.array(description);
   s.boolean(synchronize);
   s.boolean(placeholder);
-  serializeAll(s, synchronize);
+  serializeAll(s);
   return s;
 }
 
@@ -115,23 +113,24 @@ bool System::unserialize(serializer& s) {
     return false;
   }
 
-  if (serializeSize != (s.version == serializerVersion
-      ? information.serializeSize[synchronize]
-      : serializeInit(synchronize, s.version)))
+  if (!synchronize || serializeSize != (s.version == serializerVersion
+      ? information.serializeSize : serializeInit(s.version)))
     return false;
 
-  if(synchronize) power(/* reset = */ false);
-  serializeAll(s, synchronize);
+  //older states lack what the chips were in the middle of: they were taken
+  //where nothing was, and need it cleared
+  if(s.version < serializerVersion) power(/* reset = */ false);
+  serializeAll(s);
   return true;
 }
 
-unsigned System::serializeSize(bool synchronize) {
-  return information.serializeSize[synchronize];
+unsigned System::serializeSize() {
+  return information.serializeSize;
 }
 
 //internal
 
-void System::serializeAll(serializer& s, bool synchronize) {
+void System::serializeAll(serializer& s) {
   random.serialize(s);
   cartridge.serialize(s);
   cpu.serialize(s);
@@ -168,19 +167,12 @@ void System::serializeAll(serializer& s, bool synchronize) {
   controllerPort1.serialize(s);
   controllerPort2.serialize(s);
   expansionPort.serialize(s);
-
-  if(!synchronize) {
-    cpu.serializeStack(s);
-    for(Thread* coprocessor : cpu.coprocessors) {
-      if(coprocessor->thread) coprocessor->serializeStack(s);
-    }
-  }
 }
 
 //perform dry-run state save:
 //determines exactly how many bytes are needed to save state for this cartridge,
 //as amount varies per game (eg different RAM sizes, special chips, etc.)
-unsigned System::serializeInit(bool synchronize, unsigned stateVersion) {
+unsigned System::serializeInit(unsigned stateVersion) {
   serializer s;
   s.version = stateVersion;
 
@@ -188,6 +180,7 @@ unsigned System::serializeInit(bool synchronize, unsigned stateVersion) {
   unsigned serializeSize = 0;
   char version[16] = {};
   char description[512] = {};
+  bool synchronize = true;
   bool placeholder = false;
 
   s.integer(signature);
@@ -196,91 +189,14 @@ unsigned System::serializeInit(bool synchronize, unsigned stateVersion) {
   s.array(description);
   s.boolean(synchronize);
   s.boolean(placeholder);
-  serializeAll(s, synchronize);
+  serializeAll(s);
   return s.size();
 }
 
 void System::run() {
-  scheduler.mode = Scheduler::Mode::Run;
-  scheduler.enter();
-  if(scheduler.event == Scheduler::Event::Frame) frameEvent();
+  cpu.main();
+  frameEvent();
 }
-
-void System::runToSave() {
-  scheduler.mode = Scheduler::Mode::Synchronize;
-
-  // Enable coprocessor delayed sync if it is off - this is extremely important
-  // for coprocessor games, as many will not sync correctly for states when the
-  // option is off.
-  bool delay_sync_prev = configuration.coprocessor.delayedSync;
-  configuration.coprocessor.delayedSync = true;
-
-  states_special ? runToSaveSpecial() : runToSaveNormal();
-
-  // Restore coprocessor delayed sync to whatever it was previous to the state save operation
-  configuration.coprocessor.delayedSync = delay_sync_prev;
-
-  scheduler.mode = Scheduler::Mode::Run;
-  scheduler.active = cpu.thread;
-}
-
-void System::runToSaveNormal() {
-  //run the emulator normally until the CPU thread naturally hits a synchronization point
-  while(true) {
-    scheduler.enter();
-    if(scheduler.event == Scheduler::Event::Frame) frameEvent();
-    if(scheduler.event == Scheduler::Event::Synchronized) {
-      if(scheduler.active != cpu.thread) continue;
-      break;
-    }
-    if(scheduler.event == Scheduler::Event::Desynchronized) continue;
-  }
-
-  //ignore any desynchronization events to force all other threads to their synchronization points
-  auto synchronize = [&](cothread_t thread) -> void {
-    scheduler.active = thread;
-    while(true) {
-      scheduler.enter();
-      if(scheduler.event == Scheduler::Event::Frame) frameEvent();
-      if(scheduler.event == Scheduler::Event::Synchronized) break;
-      if(scheduler.event == Scheduler::Event::Desynchronized) continue;
-    }
-  };
-
-  for(Thread* coprocessor : cpu.coprocessors) {
-    if(coprocessor->thread) synchronize(coprocessor->thread);
-  }
-}
-
-void System::runToSaveSpecial() {
-  //run every thread until it cleanly hits a synchronization point
-  //if it fails, start resynchronizing every thread again
-  auto synchronize = [&](cothread_t thread) -> bool {
-    scheduler.active = thread;
-    while(true) {
-      scheduler.enter();
-      if(scheduler.event == Scheduler::Event::Frame) frameEvent();
-      if(scheduler.event == Scheduler::Event::Synchronized) break;
-      if(scheduler.event == Scheduler::Event::Desynchronized) return false;
-    }
-    return true;
-  };
-
-  while(true) {
-    if(!synchronize(cpu.thread)) continue;
-
-    bool synchronized = true;
-    for(Thread* coprocessor : cpu.coprocessors) {
-      if(coprocessor->thread && !synchronize(coprocessor->thread)) {
-        synchronized = false; break;
-      }
-    }
-    if(!synchronized) continue;
-
-    break;
-  }
-}
-
 
 void System::frameEvent() {
   ppu.refresh();
@@ -317,12 +233,6 @@ bool System::load() {
   }
 
   const std::string headerTitle = cartridge.headerTitle();
-
-  //these games will periodically deadlock when using "Normal" synchronization
-  if(headerTitle == "Star Ocean" || headerTitle == "TALES OF PHANTASIA" || cartridge.has.ICD)
-    states_special = true;
-  else
-    states_special = false;
 
   if(configuration.hotfixes) {
    /* Dirt Racer (Europe) relies on uninitialized memory containing certain
@@ -433,16 +343,13 @@ void System::power(bool reset) {
   if(cartridge.has.MSU1) cpu.coprocessors.push_back(&msu1);
   if(cartridge.has.BSMemorySlot) cpu.coprocessors.push_back(&bsmemory);
 
-  scheduler.active = cpu.thread;
-
   controllerPort1.power(ID::Port::Controller1);
   controllerPort2.power(ID::Port::Controller2);
 
   expansionPort.power();
   expansionPort.connect(configuration.expansionPort);
 
-  information.serializeSize[0] = serializeInit(0);
-  information.serializeSize[1] = serializeInit(1);
+  information.serializeSize = serializeInit();
 }
 
 }

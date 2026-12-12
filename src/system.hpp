@@ -39,9 +39,6 @@ struct System {
   inline double apuFrequency() const;
 
   void run();
-  void runToSave();
-  void runToSaveNormal();
-  void runToSaveSpecial();
   void frameEvent();
 
   bool load();
@@ -49,8 +46,8 @@ struct System {
   void unload();
   void power(bool);
 
-  unsigned serializeSize(bool);
-  serializer serialize(bool);
+  unsigned serializeSize();
+  serializer serialize();
   bool unserialize(serializer&);
 
   bool runAhead = false;
@@ -61,13 +58,11 @@ private:
     Region region = Region::NTSC;
     double cpuFrequency = FREQ_NTSC * 6.0;
     double apuFrequency = 32040.0 * 768.0;
-    unsigned serializeSize[2] = {0, 0};
+    unsigned serializeSize = 0;
   } information;
 
-  void serializeAll(serializer&, bool);
-  unsigned serializeInit(bool, unsigned = serializerVersion);
-
-  bool states_special = false;
+  void serializeAll(serializer&);
+  unsigned serializeInit(unsigned = serializerVersion);
 };
 
 extern System system;

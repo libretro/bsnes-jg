@@ -27,8 +27,6 @@ namespace SuperFamicom {
 //Super Accelerator (SA-1)
 
 struct SA1 : Processor::WDC65816, Thread {
-  inline bool synchronizing() const override { return false; }
-
   static void Run();
   void main();
   void step();

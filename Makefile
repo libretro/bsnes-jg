@@ -136,10 +136,6 @@ CXXSRCS := deps/byuuML/byuuML.cpp \
 	src/sufamiturbo.cpp \
 	src/system.cpp
 
-# TODO: Do we need this?
-# https://github.com/defparam/21FX
-#	src/expansion/21fx.cpp \
-
 BINSRCS := $(EXAMPLE)/example.cpp
 
 JGSRCS := deps/snes_ntsc/snes_ntsc.c \

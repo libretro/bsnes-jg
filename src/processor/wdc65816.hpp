@@ -38,7 +38,6 @@ struct WDC65816 {
   virtual void lastCycle() = 0;
   virtual bool interruptPending() const = 0;
   virtual void interrupt();
-  virtual bool synchronizing() const = 0;
 
   inline bool irq() const { return r.irq; }
   inline void irq(bool line) { r.irq = line; }
