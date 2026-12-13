@@ -1168,8 +1168,8 @@ void PPU::Background::runMode7() {
   if(ppu.io.hflipMode7) x = 255 - x;
   if(ppu.io.vflipMode7) y = 255 - y;
 
-  int originX = (a * clip(hoffset - hcenter) & ~63) + (b * clip(voffset - vcenter) & ~63) + (b * y & ~63) + (hcenter << 8);
-  int originY = (c * clip(hoffset - hcenter) & ~63) + (d * clip(voffset - vcenter) & ~63) + (d * y & ~63) + (vcenter << 8);
+  int originX = (a * clip(hoffset - hcenter) & ~63) + (b * clip(voffset - vcenter) & ~63) + (b * y & ~63) + hcenter * 256;
+  int originY = (c * clip(hoffset - hcenter) & ~63) + (d * clip(voffset - vcenter) & ~63) + (d * y & ~63) + vcenter * 256;
 
   int pixelX = (originX + a * x) >> 8;
   int pixelY = (originY + c * x) >> 8;
@@ -1315,7 +1315,9 @@ void PPU::Background::fetchNameTable() {
 
   unsigned paletteOffset = ppu.io.bgMode == 0 ? id << 5 : 0;
   unsigned paletteSize = 2 << io.mode;
-  tile.palette = paletteOffset + (tile.paletteGroup << paletteSize);
+  //32 for an inactive background (BG2 is still fetched in mode 6), where the
+  //group has always been left unshifted, as x86 and ARM64 shift by 32
+  tile.palette = paletteOffset + (tile.paletteGroup << (paletteSize & 31));
 
   ++nameTableIndex;
   if(hires() && !repeated) {
