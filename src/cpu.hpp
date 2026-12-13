@@ -111,9 +111,11 @@ struct CPU : Processor::WDC65816, Thread, PPUcounter {
   alwaysinline bool stepOnce(unsigned);
   alwaysinline void stepEdges();
   void step(unsigned);
-  template<unsigned, bool> void step();
+  template<unsigned, bool> alwaysinline void step();
+  template<unsigned, bool> void stepTicks();
   template<unsigned, bool> void stepCarry();
   template<unsigned, bool> alwaysinline void stepRest();
+  unsigned quietPosition() const;
   void scanline();
 
   inline void aluEdge();
@@ -163,6 +165,8 @@ private:
 
     unsigned hdmaPosition = 0;
     bool hdmaTriggered = 0;
+
+    unsigned quietPosition = 0;  //see CPU::quietPosition(). not saved
 
     bool nmiValid = 0;
     bool nmiLine = 0;

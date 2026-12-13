@@ -51,7 +51,12 @@ void PPU::main() {
     return;
   }
 
-  if(hcounter() < 1080 && !cycles()) return;
+  //nearly every scanline is drawn all at once: the CPU only stops to let the
+  //PPU catch up when it reads or writes a PPU register, or a scanline ends
+  if(hcounter() == 0 && vcounter() && clock <= -1080 && mosaic.size) {
+    line();
+    if(clock >= 0) return;
+  } else if(hcounter() < 1080 && !cycles()) return;
   if(!obj.fetch()) return;
   //H = 1352 (max)
   do step(); while(clock < 0 && hcounter());
@@ -250,6 +255,54 @@ bool PPU::cycleGroup8(unsigned from) {
   #undef at
   #undef next
   return true;
+}
+
+//H = 0..1078 in one go, when the CPU is far enough ahead that nothing can
+//change before H = 1080. this does what cycles() does, but one kind of work
+//at a time for the whole scanline: fetching, then each background and the
+//sprites, then the windows and the screen. the result is the same because a
+//scanline's tiles are all fetched before they are drawn (true from H = 0,
+//whatever the scroll), and drawing reads nothing that fetching writes later
+void PPU::line() {
+  for(unsigned h = 0; h < 1080; h += 8) {
+    if(h <= 1016) cycleObjectEvaluate();
+    if(h <= 1048) switch(h >> 2 & 6) {
+    case 0: cycleBackgroundFetch<0>(); cycleBackgroundFetch<1>(); break;
+    case 2: cycleBackgroundFetch<2>(); cycleBackgroundFetch<3>(); break;
+    case 4: cycleBackgroundFetch<4>(); cycleBackgroundFetch<5>(); break;
+    case 6: cycleBackgroundFetch<6>(); cycleBackgroundFetch<7>(); break;
+    }
+    if(h == 40) cycleMode7Latch();
+    if(h == 56) cycleBackgroundBegin();
+    tick(8);
+    clock += 8;
+  }
+
+  Background::Output pixels[4][256];
+  bg1.line(pixels[0]);
+  bg2.line(pixels[1]);
+  bg3.line(pixels[2]);
+  bg4.line(pixels[3]);
+  Object::Output sprites[256];
+  obj.line(sprites);
+
+  //the windows only need working out again where one begins, ends or has ended
+  bool edge[257] = {true};
+  edge[window.io.oneLeft] = edge[window.io.oneLeft + 1] = true;
+  edge[window.io.oneRight] = edge[window.io.oneRight + 1] = true;
+  edge[window.io.twoLeft] = edge[window.io.twoLeft + 1] = true;
+  edge[window.io.twoRight] = edge[window.io.twoRight + 1] = true;
+
+  for(unsigned x = 0; x < 256; ++x) {
+    bg1.output = pixels[0][x];
+    bg2.output = pixels[1][x];
+    bg3.output = pixels[2][x];
+    bg4.output = pixels[3][x];
+    obj.output = sprites[x];
+    if(edge[x]) window.run();
+    else ++window.x, window.clear();
+    screen.run();
+  }
 }
 
 template<unsigned Cycle>
@@ -1374,6 +1427,90 @@ void PPU::Background::run(bool pos) {
   if(!hires() || pos == Screen::Below) if(io.belowEnable) output.below = pixel;
 }
 
+//the next pixel of a tile's bitplanes, 16 bits apart: the low 2 bits of each
+static inline unsigned planesColor(uint64_t planes) {
+  return (planes & 3) | (planes >> 14 & 0x0c) | (planes >> 28 & 0x30) | (planes >> 42 & 0xc0);
+}
+
+//the run() calls of a whole scanline, below and above for each
+//of the 256 pixels. pixels gets what Screen::run() needs of output for each
+//pixel, and all of it for the last: a priority of 0 is no pixel
+void PPU::Background::line(Output* pixels) {
+  const bool hires = this->hires();
+
+  if(io.mode == Mode::Mode7) {
+    for(unsigned x = 0; x < 256; ++x) {
+      output.above.priority = 0;
+      output.below.priority = 0;
+      if(hires) runMode7();
+      runMode7();
+      pixels[x] = output;
+    }
+    return;
+  }
+
+  std::memset(pixels, 0, 256 * sizeof(Output));
+  const Pixel* lastAbove = &output.above;  //the last pixels drawn
+  const Pixel* lastBelow = &output.below;
+
+  //the mosaic counter restarts every mosaic.size pixels, keeping the pixel
+  //(the one below, in hires) it restarted at. with mosaic enabled that pixel
+  //is drawn until the next restart, which only shows if any pixel follows it
+  const bool aboveEnable = io.aboveEnable, belowEnable = io.belowEnable;
+  const unsigned size = ppu.mosaic.size;
+  const unsigned held = (255 - 255 % size) << hires;
+  const bool blocky = mosaic.enable && (size > 1 || hires);
+  Pixel block = mosaic.pixel;
+  mosaic.hcounter = size - 255 % size;
+
+  //every tile is drawn 8 calls at a time, but for the first and last
+  unsigned index = renderingIndex, counter = pixelCounter;
+  for(unsigned call = 0, calls; call < 256u << hires; call += calls) {
+    Tile& tile = tiles[index];
+    calls = std::min(8 - counter, (256u << hires) - call);
+    counter = (counter + calls) & 7;
+    if(!counter) index = (index + 1) & 0x7f;
+
+    //the bitplanes used, 16 bits apart
+    uint64_t planes = tile.data[0];
+    if(io.mode >= Mode::BPP4) planes |= (uint64_t)tile.data[1] << 16;
+    if(io.mode >= Mode::BPP8) planes |= (uint64_t)tile.data[2] << 32 | (uint64_t)tile.data[3] << 48;
+    for(uint16_t& data : tile.data) data = data >> calls >> calls;
+
+    Pixel pixel;
+    pixel.priority = tile.priority;
+    pixel.paletteGroup = tile.paletteGroup;
+    if(held - call < calls) {
+      unsigned color = planesColor(planes >> 2 * (held - call));
+      pixel.palette = color ? (unsigned)(tile.palette + color) : 0;
+      mosaic.pixel = pixel;
+    }
+
+    for(unsigned n = call; n < call + calls && (planes || blocky); ++n, planes >>= 2) {
+      unsigned color = planesColor(planes);
+      pixel.palette = color ? (unsigned)(tile.palette + color) : 0;
+
+      Pixel drawn = pixel;
+      if(blocky) {
+        if((n >> hires) % size || (hires && (n & 1))) drawn = block;
+        else block = pixel;
+      }
+      if(drawn.palette == 0) continue;
+
+      Output& out = pixels[n >> hires];
+      if((!hires || (n & 1)) && aboveEnable) out.above = drawn, lastAbove = &out.above;
+      if((!hires || !(n & 1)) && belowEnable) out.below = drawn, lastBelow = &out.below;
+    }
+  }
+
+  renderingIndex = index;
+  pixelCounter = counter;
+  pixels[255].above.palette = lastAbove->palette;
+  pixels[255].above.paletteGroup = lastAbove->paletteGroup;
+  pixels[255].below.palette = lastBelow->palette;
+  pixels[255].below.paletteGroup = lastBelow->paletteGroup;
+}
+
 void PPU::Background::power() {
   io = {};
   io.tiledataAddress = (random() & 0x0f) << 12;
@@ -1555,6 +1692,45 @@ void PPU::Object::run() {
       }
     }
   }
+}
+
+//the run() calls of a whole scanline, drawing each sprite tile in turn.
+//pixels gets what Screen::run() needs of output for each pixel, and all of it
+//for the last
+void PPU::Object::line(Output* pixels) {
+  std::memset(pixels, 0, 256 * sizeof(Output));
+  int lastAbove = -1, lastBelow = -1;  //the rightmost pixels drawn
+
+  auto oamTile = t.tile[!t.active];
+  for(unsigned n = 0; n < 34 && oamTile[n].valid; ++n) {
+    const auto& tile = oamTile[n];
+    int left = signextend<int16_t,9>(tile.x);
+
+    for(int px = std::max(0, -left); px < 8 && left + px < 256; ++px) {
+      unsigned color = 0, shift = tile.hflip ? px : 7 - px;
+      color += tile.data >> (shift +  0) & 1;
+      color += tile.data >> (shift +  7) & 2;
+      color += tile.data >> (shift + 14) & 4;
+      color += tile.data >> (shift + 21) & 8;
+      if(!color) continue;
+
+      Output& out = pixels[left + px];
+      if(io.aboveEnable) {
+        out.above.palette = tile.palette + color;
+        out.above.priority = io.priority[tile.priority];
+        lastAbove = std::max(lastAbove, left + px);
+      }
+      if(io.belowEnable) {
+        out.below.palette = tile.palette + color;
+        out.below.priority = io.priority[tile.priority];
+        lastBelow = std::max(lastBelow, left + px);
+      }
+    }
+  }
+
+  t.x += 256;
+  pixels[255].above.palette = lastAbove < 0 ? output.above.palette : pixels[lastAbove].above.palette;
+  pixels[255].below.palette = lastBelow < 0 ? output.below.palette : pixels[lastBelow].below.palette;
 }
 
 //fetches the tiles of the sprites evaluate() found, from H=1080. stops when
@@ -1789,6 +1965,12 @@ void PPU::Window::run() {
     cache.colorBelow = array[io.col.belowMask];
   }
 
+  clear();
+  output.above.colorEnable = cache.colorAbove;
+  output.below.colorEnable = cache.colorBelow;
+}
+
+void PPU::Window::clear() {
   uint16_t clear = cache.clear;
   if(clear) {
     if(clear & 0x0001) ppu.bg1.output.above.priority = 0;
@@ -1802,9 +1984,6 @@ void PPU::Window::run() {
     if(clear & 0x0100) ppu.obj.output.above.priority = 0;
     if(clear & 0x0200) ppu.obj.output.below.priority = 0;
   }
-
-  output.above.colorEnable = cache.colorAbove;
-  output.below.colorEnable = cache.colorBelow;
 }
 
 bool PPU::Window::test(bool oneEnable, bool one, bool twoEnable, bool two, unsigned mask) {
@@ -2366,15 +2545,6 @@ void PPUcounter::serialize(serializer& s) {
 
   s.integer(last.vperiod);
   s.integer(last.hperiod);
-}
-
-void PPUcounter::tick(unsigned clocks) {
-  time.hcounter += clocks;
-  if(time.hcounter >= hperiod()) {
-    last.hperiod = hperiod();
-    time.hcounter -= hperiod();
-    tickScanline();
-  }
 }
 
 /* one PPU dot = 4 CPU clocks.

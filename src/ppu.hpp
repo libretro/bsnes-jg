@@ -100,6 +100,7 @@ struct PPU : Thread, PPUcounter {
   void main();
   void beginScanline();
   bool cycles();
+  void line();
   void cycleObjectEvaluate();
   template<unsigned Cycle> void cycleBackgroundFetch();
   void cycleMode7Latch();
@@ -264,6 +265,7 @@ private:
 
   struct Background {
     Background(unsigned _id) : id(_id) {}
+    struct Output;
 
     inline bool hires() const;
 
@@ -273,6 +275,7 @@ private:
     void fetchOffset(unsigned y);
     void fetchCharacter(unsigned, bool = false);
     alwaysinline void run(bool);
+    void line(Output*);
     void power();
 
     inline int clip(int);
@@ -364,12 +367,15 @@ private:
   };
 
   struct Object {
+    struct Output;
+
     inline void addressReset();
     inline void setFirstSprite();
     void frame();
     void scanline();
     void evaluate(uint8_t);
     void run();
+    void line(Output*);
     bool fetch();
     void beginItem(const OAM::Object&);
     void power();
@@ -454,6 +460,7 @@ private:
   struct Window {
     void scanline();
     void run();
+    inline void clear();
     inline bool test(bool, bool, bool, bool, unsigned);
     void power();
 
@@ -589,6 +596,15 @@ void PPUcounter::tick() {
   if(time.hcounter == hperiod()) {
     last.hperiod = hperiod();
     time.hcounter = 0;
+    tickScanline();
+  }
+}
+
+void PPUcounter::tick(unsigned clocks) {
+  time.hcounter += clocks;
+  if(time.hcounter >= hperiod()) {
+    last.hperiod = hperiod();
+    time.hcounter -= hperiod();
     tickScanline();
   }
 }
