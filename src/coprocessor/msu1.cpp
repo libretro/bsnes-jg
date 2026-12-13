@@ -85,8 +85,11 @@ void MSU1::main() {
       }
       else {
         io.audioPlayOffset += 4;
-        left  = audioFile->get() | (audioFile->get() << 8);
-        right = audioFile->get() | (audioFile->get() << 8);
+        //one byte at a time: the order matters, and get() is -1 at the end
+        left   = audioFile->get();
+        left  |= audioFile->get() * 256;
+        right  = audioFile->get();
+        right |= audioFile->get() * 256;
         left *= (io.audioVolume / 255.0);
         right *= (io.audioVolume / 255.0);
         if(dsp.mute()) left = 0, right = 0;
