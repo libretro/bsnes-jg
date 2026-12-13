@@ -44,21 +44,29 @@ static const unsigned oamObjectWidth1[] = {16, 32, 64, 32, 64, 64, 32, 32};
 //reached the end of the scanline. hcounter() is the position in the scanline:
 //at 0, nothing has been done for the scanline yet
 void PPU::main() {
-  if(hcounter() == 0) beginScanline();
+  typedef Object::FetchState Fetch;
+  Fetch& fetch = obj.fetchState;
 
-  if(vcounter() > 240) {
-    do step(); while(clock < 0 && hcounter());
-    return;
+  //a scanline begins at H=0 once the last one's sprite fetch is done
+  if(fetch.stage == Fetch::Done && hcounter() == 0) {
+    beginScanline();
+    if(vcounter() > 240) fetch.stage = Fetch::Done;  //nothing to draw or fetch
   }
 
-  //nearly every scanline is drawn all at once: the CPU only stops to let the
-  //PPU catch up when it reads or writes a PPU register, or a scanline ends
-  if(hcounter() == 0 && vcounter() && clock <= -1080 && mosaic.size) {
-    line();
-    if(clock >= 0) return;
-  } else if(hcounter() < 1080 && !cycles()) return;
+  if(fetch.stage == Fetch::Wait) {
+    //nearly every scanline is drawn all at once: the CPU only stops to let the
+    //PPU catch up when it reads or writes a PPU register, or a scanline ends
+    if(hcounter() == 0 && vcounter() && clock <= -1080 && mosaic.size) {
+      line();
+      if(clock >= 0) return;
+    } else if(hcounter() < 1080 && !cycles()) return;
+    fetch.stage = Fetch::Items;
+  }
+
+  //from H=1080: the sprite fetch, then nothing until H=0. the fetch is over
+  //by H=1352 unless the display was turned on while it ran: then it can go
+  //on past H=0, and the scanline it runs into is neither begun nor drawn
   if(!obj.fetch()) return;
-  //H = 1352 (max)
   do step(); while(clock < 0 && hcounter());
 }
 
@@ -1631,7 +1639,7 @@ void PPU::Object::scanline() {
   for(unsigned n = 0; n < 32; ++n) oamItem[n].valid = 0;
   for(unsigned n = 0; n < 34; ++n) oamTile[n].valid = 0;
 
-  fetchState.stage = FetchState::Items;
+  fetchState.stage = FetchState::Wait;
   fetchState.items = 32;
   fetchState.steps = 0;
 

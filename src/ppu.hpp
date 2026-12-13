@@ -435,7 +435,8 @@ private:
     //fetch() can stop at any 2-clock step to let the CPU catch up: where it
     //stopped, and the values the current sprite's tiles are fetched with
     struct FetchState {
-      enum : unsigned { Items, Tiles, Read, Done };
+      //Wait: H=1080 not reached yet. Done: nothing left to do before H=0
+      enum : unsigned { Items, Tiles, Read, Done, Wait };
       uint8_t stage;
       uint8_t items;  //sprites still to examine; the current one is items
       uint8_t tile;   //tile of the current sprite
