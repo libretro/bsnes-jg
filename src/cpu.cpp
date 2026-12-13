@@ -54,6 +54,23 @@ bool CPU::raise(bool& data, bool value) {
   return !data && value ? (data = value, true) : (data = value, false);
 }
 
+//most steps only pass time: see quietPosition()
+template<unsigned Clocks, bool Synchronize>
+void CPU::step() {
+  if(hcounter() + Clocks >= status.quietPosition) return stepTicks<Clocks, Synchronize>();
+
+  counter.cpu += Clocks;
+  tick(Clocks);
+  smp.clock -= Clocks * (uint64_t)smp.frequency;
+  ppu.clock -= Clocks;
+  if(!coprocessors.empty()) {
+    for(Thread* coprocessor : coprocessors) {
+      coprocessor->clock -= Clocks * (uint64_t)coprocessor->frequency;
+    }
+    if(Synchronize && !configuration.coprocessor.delayedSync) synchronizeCoprocessors();
+  }
+}
+
 bool CPU::dmaEnable() {
   for(Channel& channel : channels) if(channel.dmaEnable) return true;
   return false;
@@ -193,6 +210,7 @@ void CPU::Channel::transfer(uint32_t addressA, uint8_t index) {
     } else {
       if(validA(g.addressA)) bus.write(g.addressA, cpu.r.mdr);
     }
+    cpu.status.quietPosition = 0;
     g.transfer = 0;
   }
 }
@@ -419,6 +437,7 @@ void CPU::write(unsigned address, uint8_t data) {
   p = 0;
   status.irqLock = 0;
   bus.write(progress.address, r.mdr = progress.data);
+  status.quietPosition = 0;
 }
 
 uint8_t CPU::readDisassembler(unsigned address) {
@@ -754,8 +773,9 @@ void CPU::stepEdges() {
   if(joypadCounter() == 0) joypadEdge();
 }
 
+//a step that may do more than pass time, tick by tick
 template<unsigned Clocks, bool Synchronize>
-void CPU::step() {
+void CPU::stepTicks() {
   static_assert(Clocks == 2 || Clocks == 4 || Clocks == 6 || Clocks == 8 || Clocks == 10 || Clocks == 12, "invalid number of clock cycles");
 
   if(resuming) return stepCarry<Clocks, Synchronize>();
@@ -823,13 +843,51 @@ void CPU::stepRest() {
     }
   }
 
+  status.quietPosition = quietPosition();
+
   if (Synchronize && !configuration.coprocessor.delayedSync) {
     synchronizeCoprocessors();
   }
 }
 
+//the hcounter before which a tick only passes time: no NMI or IRQ poll will
+//change anything, the joypads are not being polled, and neither DRAM refresh,
+//HDMA nor the end of the scanline is due. step() works it out again after any
+//step that goes further, and whatever else changes what it depends on (a
+//write, a DMA transfer, an IRQ test, a new scanline) sets it to 0
+unsigned CPU::quietPosition() const {
+  //the polls at H=2, 6 and 10 can still see the previous scanline's counters
+  if(hcounter() < 10) return 0;
+  if(status.nmiHold || status.nmiValid != (vcounter() >= ppu.vdisp())) return 0;
+  if(status.irqHold) return 0;
+
+  unsigned position = hperiod();
+  if(!io.irqEnable) {
+    if(status.irqValid) return 0;
+  } else {
+    if(status.irqLine && !status.irqTransition) return 0;
+    bool vmatch = !io.virqEnable || vcounter() == io.vtime;
+    if(status.irqValid != (vmatch && !io.hirqEnable)) return 0;
+    if(vmatch && io.hirqEnable) {
+      //one poll of the scanline matches HTIME
+      unsigned match = io.htime + (io.htime == 4 ? 6 : 10);
+      if(match > hcounter()) position = std::min(position, match);
+    }
+  }
+
+  if(status.autoJoypadCounter < 33 || vcounter() == ppu.vdisp()) {
+    position = std::min(position, hcounter() + 128 - joypadCounter());
+  }
+  if(!status.dramRefresh) position = std::min(position, status.dramRefreshPosition);
+  if(!status.hdmaSetupTriggered) position = std::min(position, status.hdmaSetupPosition);
+  if(!status.hdmaTriggered) position = std::min(position, status.hdmaPosition);
+  return position;
+}
+
 //called by ppu.tick() when Hcounter=0
 void CPU::scanline() {
+  status.quietPosition = 0;
+
   //forcefully sync S-CPU to other processors, in case chips are not communicating
   synchronizeSMP();
   synchronizePPU();
@@ -1110,6 +1168,7 @@ bool CPU::nmiTest() {
 bool CPU::irqTest() {
   if(!status.irqTransition && !r.irq) return 0;
   status.irqTransition = 0;
+  status.quietPosition = 0;
   r.wai = 0;
   return !r.p.i;
 }
@@ -1150,6 +1209,7 @@ void CPU::serialize(serializer& s) {
 
   s.integer(status.hdmaPosition);
   s.integer(status.hdmaTriggered);
+  status.quietPosition = 0;
 
   s.boolean(status.nmiValid);
   s.boolean(status.nmiLine);

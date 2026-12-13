@@ -593,6 +593,15 @@ void PPUcounter::tick() {
   }
 }
 
+void PPUcounter::tick(unsigned clocks) {
+  time.hcounter += clocks;
+  if(time.hcounter >= hperiod()) {
+    last.hperiod = hperiod();
+    time.hcounter -= hperiod();
+    tickScanline();
+  }
+}
+
 void PPUcounter::tickScanline() {
   if(++time.vcounter == 128) {
     //it's not important when this is captured: it is only needed at V=240 or V=311.

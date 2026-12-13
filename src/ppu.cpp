@@ -2368,15 +2368,6 @@ void PPUcounter::serialize(serializer& s) {
   s.integer(last.hperiod);
 }
 
-void PPUcounter::tick(unsigned clocks) {
-  time.hcounter += clocks;
-  if(time.hcounter >= hperiod()) {
-    last.hperiod = hperiod();
-    time.hcounter -= hperiod();
-    tickScanline();
-  }
-}
-
 /* one PPU dot = 4 CPU clocks.
 
    PPU dots 323 and 327 are 6 CPU clocks long.
