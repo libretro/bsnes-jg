@@ -37,7 +37,7 @@ private:
   using Controller::latch;
 
   bool latched;
-  unsigned bits;
+  unsigned bits = 0;
 };
 
 struct Justifier : Controller {
@@ -75,7 +75,7 @@ private:
   using Controller::latch;
 
   bool latched;
-  unsigned bits;
+  unsigned bits = 0;
   unsigned speed;  //0 = slow, 1 = normal, 2 = fast
 
   /* It seems that speed 0 is a linear value from 0-127, and speeds 1 and 2
@@ -103,7 +103,7 @@ private:
   unsigned counter2;
 
   struct Gamepad {
-    unsigned bits;
+    unsigned bits = 0;
   } gamepads[4];
 };
 
@@ -121,7 +121,7 @@ struct SuperScope : Controller {
 private:
   bool latched;
   unsigned counter;
-  unsigned bits;
+  unsigned bits = 0;
 
   int x;
   int y;

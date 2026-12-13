@@ -643,7 +643,7 @@ static inline void run_envelope(voice_t* const v) {
 
 static inline void decode_brr(voice_t* v) {
     // Arrange the four input nybbles in 0xABCD order for easy decoding
-    int nybbles = m.t_brr_byte * 0x100 + m.ram[(v->brr_addr + v->brr_offset + 1) & 0xFFFF];
+    unsigned nybbles = m.t_brr_byte * 0x100 + m.ram[(v->brr_addr + v->brr_offset + 1) & 0xFFFF];
 
     int const header = m.t_brr_header;
 
@@ -660,7 +660,7 @@ static inline void decode_brr(voice_t* v) {
 
         // Shift sample based on header
         int const shift = header >> 4;
-        s = (s << shift) >> 1;
+        s = (s * (1 << shift)) >> 1;
         if (shift >= 0xD) // handle invalid range
             s = (s >> 25) << 11; // same as: s = (s < 0 ? -0x800 : 0)
 

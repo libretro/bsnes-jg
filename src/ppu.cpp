@@ -44,21 +44,29 @@ static const unsigned oamObjectWidth1[] = {16, 32, 64, 32, 64, 64, 32, 32};
 //reached the end of the scanline. hcounter() is the position in the scanline:
 //at 0, nothing has been done for the scanline yet
 void PPU::main() {
-  if(hcounter() == 0) beginScanline();
+  typedef Object::FetchState Fetch;
+  Fetch& fetch = obj.fetchState;
 
-  if(vcounter() > 240) {
-    do step(); while(clock < 0 && hcounter());
-    return;
+  //a scanline begins at H=0 once the last one's sprite fetch is done
+  if(fetch.stage == Fetch::Done && hcounter() == 0) {
+    beginScanline();
+    if(vcounter() > 240) fetch.stage = Fetch::Done;  //nothing to draw or fetch
   }
 
-  //nearly every scanline is drawn all at once: the CPU only stops to let the
-  //PPU catch up when it reads or writes a PPU register, or a scanline ends
-  if(hcounter() == 0 && vcounter() && clock <= -1080 && mosaic.size) {
-    line();
-    if(clock >= 0) return;
-  } else if(hcounter() < 1080 && !cycles()) return;
+  if(fetch.stage == Fetch::Wait) {
+    //nearly every scanline is drawn all at once: the CPU only stops to let the
+    //PPU catch up when it reads or writes a PPU register, or a scanline ends
+    if(hcounter() == 0 && vcounter() && clock <= -1080 && mosaic.size) {
+      line();
+      if(clock >= 0) return;
+    } else if(hcounter() < 1080 && !cycles()) return;
+    fetch.stage = Fetch::Items;
+  }
+
+  //from H=1080: the sprite fetch, then nothing until H=0. the fetch is over
+  //by H=1352 unless the display was turned on while it ran: then it can go
+  //on past H=0, and the scanline it runs into is neither begun nor drawn
   if(!obj.fetch()) return;
-  //H = 1352 (max)
   do step(); while(clock < 0 && hcounter());
 }
 
@@ -1168,8 +1176,8 @@ void PPU::Background::runMode7() {
   if(ppu.io.hflipMode7) x = 255 - x;
   if(ppu.io.vflipMode7) y = 255 - y;
 
-  int originX = (a * clip(hoffset - hcenter) & ~63) + (b * clip(voffset - vcenter) & ~63) + (b * y & ~63) + (hcenter << 8);
-  int originY = (c * clip(hoffset - hcenter) & ~63) + (d * clip(voffset - vcenter) & ~63) + (d * y & ~63) + (vcenter << 8);
+  int originX = (a * clip(hoffset - hcenter) & ~63) + (b * clip(voffset - vcenter) & ~63) + (b * y & ~63) + hcenter * 256;
+  int originY = (c * clip(hoffset - hcenter) & ~63) + (d * clip(voffset - vcenter) & ~63) + (d * y & ~63) + vcenter * 256;
 
   int pixelX = (originX + a * x) >> 8;
   int pixelY = (originY + c * x) >> 8;
@@ -1315,7 +1323,9 @@ void PPU::Background::fetchNameTable() {
 
   unsigned paletteOffset = ppu.io.bgMode == 0 ? id << 5 : 0;
   unsigned paletteSize = 2 << io.mode;
-  tile.palette = paletteOffset + (tile.paletteGroup << paletteSize);
+  //32 for an inactive background (BG2 is still fetched in mode 6), where the
+  //group has always been left unshifted, as x86 and ARM64 shift by 32
+  tile.palette = paletteOffset + (tile.paletteGroup << (paletteSize & 31));
 
   ++nameTableIndex;
   if(hires() && !repeated) {
@@ -1629,7 +1639,7 @@ void PPU::Object::scanline() {
   for(unsigned n = 0; n < 32; ++n) oamItem[n].valid = 0;
   for(unsigned n = 0; n < 34; ++n) oamTile[n].valid = 0;
 
-  fetchState.stage = FetchState::Items;
+  fetchState.stage = FetchState::Wait;
   fetchState.items = 32;
   fetchState.steps = 0;
 

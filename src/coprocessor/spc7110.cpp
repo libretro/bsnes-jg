@@ -55,17 +55,18 @@ struct Decompressor {
   struct Context {
     uint8_t prediction; //current model state
     uint8_t swap;       //if 1, exchange the role of MPS and LPS
-  } context[5][15];     //not all 75 contexts exists; this simplifies the code
+  } context[5][15] = {}; //not all 75 contexts exists; this simplifies the code
 
-  unsigned bpp;         //bits per pixel (1bpp = 1; 2bpp = 2; 4bpp = 4)
-  unsigned offset;      //SPC7110 data ROM read offset
-  unsigned bits;        //bits remaining in input
-  uint16_t range;       //arithmetic range: technically 8-bits, but Max+1 = 256
-  uint16_t input;       //input data from SPC7110 data ROM
-  uint8_t output;
-  uint64_t pixels;
-  uint64_t colormap;    //most recently used list
-  uint32_t result;      //decompressed word after calling decode()
+  //all of this is saved in states, also before the first initialize()
+  unsigned bpp = 0;      //bits per pixel (1bpp = 1; 2bpp = 2; 4bpp = 4)
+  unsigned offset = 0;   //SPC7110 data ROM read offset
+  unsigned bits = 0;     //bits remaining in input
+  uint16_t range = 0;    //arithmetic range: technically 8-bits, but Max+1 = 256
+  uint16_t input = 0;    //input data from SPC7110 data ROM
+  uint8_t output = 0;
+  uint64_t pixels = 0;
+  uint64_t colormap = 0; //most recently used list
+  uint32_t result = 0;   //decompressed word after calling decode()
 };
 
 Decompressor::ModelState Decompressor::evolution[53] = {
