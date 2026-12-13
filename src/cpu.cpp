@@ -1040,9 +1040,11 @@ void CPU::nmiPoll() {
 void CPU::irqPoll() {
   //IRQ hold
   status.irqHold = 0;
-  if(status.irqLine && io.irqEnable) {
-    status.irqTransition = 1;
+  if(!io.irqEnable) {
+    status.irqValid = 0;
+    return;
   }
+  if(status.irqLine) status.irqTransition = 1;
 
   //IRQ test
   //the IRQ unit's H and V counters are driven by the PPU's blanking signals and

@@ -187,4 +187,5 @@ snes_ntsc (LGPL-2.1-or-later)
 
 snes_spc (LGPL-2.1-or-later)
   Copyright (C) 2007 Shay Green.
+  Copyright (C) 2023 Rupert Carmichael
   See deps/snes_spc/license.txt (https://slack.net/~ant/libs/audio.html)
