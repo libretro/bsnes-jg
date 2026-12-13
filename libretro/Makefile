@@ -739,6 +739,18 @@ CXXFLAGS += -MT
 endif
 CFLAGS   += -O2 -DNDEBUG
 CXXFLAGS += -O2 -DNDEBUG
+
+# Link Time Optimization for desktop GCC/Clang builds
+ifneq (,$(filter unix osx win,$(platform)))
+LTO ?= 1
+ifneq ($(LTO), 0)
+LTO_FLAGS := $(shell $(CC) -flto=auto -E -x c /dev/null >/dev/null 2>&1 && \
+	echo -flto=auto || echo -flto)
+CFLAGS   += $(LTO_FLAGS)
+CXXFLAGS += $(LTO_FLAGS)
+LDFLAGS  += $(LTO_FLAGS)
+endif
+endif
 endif
 
 CORE_DIR = ..
