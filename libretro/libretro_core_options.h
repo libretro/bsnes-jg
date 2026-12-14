@@ -85,20 +85,6 @@ struct retro_core_option_definition option_defs_us[] = {
       "off"
    },
    {
-      "bsnes_jg_runahead",
-      "Internal Run-Ahead",
-      "Simulate the system ahead of time and roll back to reduce input latency. Has very high system requirements.",
-      {
-         { "0",   "0 (Default)" },
-         { "1",   "1 frame"  },
-         { "2",   "2 frames" },
-         { "3",   "3 frames" },
-         { "4",   "4 frames" },
-         { NULL, NULL },
-      },
-      "0"
-   },
-   {
       "bsnes_jg_low_latency_audio",
       "Low Latency Audio (Restart)",
       "Use smaller audio sample chunks for a better experience when using a frontend with a low latency audio "

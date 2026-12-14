@@ -74,7 +74,6 @@ static snes_ntsc_t ntsc;
 static uint32_t nbuf[SNES_NTSC_OUT_WIDTH * (VIDEO_HEIGHT << 1)];
 
 // Core Options
-static int run_ahead_frames = 0;
 static int rsqual = 0;
 static int aspect_ratio_mode = 0;
 static int overscan_t = 8;
@@ -93,7 +92,6 @@ static std::string savedir;
 static std::string gamename;
 static std::ifstream msu_file_audio;
 static std::ifstream msu_file_data;
-static bool statecontexts = false;
 static bool bitmasks = false;
 static bool addon = false;
 static unsigned saveram = Bsnes::Memory::CartRAM;
@@ -303,13 +301,6 @@ static void check_variables(bool first_run) {
         if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var))
             low_latency_audio = !strcmp(var.value, "on");
     }
-
-    // Run-Ahead
-    var.key   = "bsnes_jg_runahead";
-    var.value = NULL;
-
-    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-        run_ahead_frames = atoi(var.value);
 
     // SPC Interpolation Algorithm
     var.key   = "bsnes_jg_spc_interp";
@@ -845,11 +836,6 @@ void retro_init(void) {
     if (environ_cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, NULL))
         bitmasks = true;
 
-    if (environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, NULL))
-        statecontexts = true;
-    else
-        log_cb(RETRO_LOG_WARN, "Savestate context support is required for runahead\n");
-
     // Set initial core options
     check_variables(true);
 
@@ -1040,12 +1026,7 @@ void retro_run(void) {
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &update) && update)
         check_variables(false);
 
-    bool fastforwarding = false;
-    environ_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &fastforwarding);
-    if (fastforwarding || !run_ahead_frames)
-        Bsnes::run();
-    else
-        Bsnes::runAhead(run_ahead_frames);
+    Bsnes::run();
 }
 
 // Load an add-on BIOS from the system directory for GB, BS-X or ST content
