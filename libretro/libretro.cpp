@@ -1098,6 +1098,7 @@ void retro_unload_game(void) {
     if (Bsnes::getRtcPresent())
         Bsnes::save();
     Bsnes::unload();
+    addon = false;
 
     if (msu_file_audio.is_open())
         msu_file_audio.close();
