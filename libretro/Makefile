@@ -812,7 +812,7 @@ endif
 %.o: %.c
 	$(CC) $(CPPFLAGS) -c $(OBJOUT)$@ $< -Wno-multichar $(CFLAGS) \
 	-DGB_INTERNAL -DGB_DISABLE_CHEATS -DGB_DISABLE_DEBUGGER -D_GNU_SOURCE \
-	-DGB_VERSION=\"0.16.6\" $(INCDIRS)
+	-DGB_VERSION=\"1.0.5\" $(INCDIRS)
 
 clean-objs:
 	rm -f $(OBJECTS)
