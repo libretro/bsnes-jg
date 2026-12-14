@@ -807,6 +807,10 @@ static bool prepareLoadGame() {
         return false;
     savedir = std::string(sdbuf);
 
+    // Achievements are supported for all content except Game Boy content
+    bool cheevos = true;
+    environ_cb(RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS, &cheevos);
+
     return true;
 }
 
@@ -1087,6 +1091,12 @@ bool retro_load_game(const struct retro_game_info *info) {
 
         saveram = Bsnes::Memory::SGBCartRAM;
         Bsnes::setRomGB((const uint8_t*)info->data, info->size);
+
+        /* Achievements would read Game Boy addresses from Super Famicom
+           memory, so leave them to Game Boy cores.
+        */
+        bool cheevos = false;
+        environ_cb(RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS, &cheevos);
     }
     else if (ext == "bs") {
         if (!loadBios("BS-X.bin"))
