@@ -33,10 +33,14 @@ Justifier
 
 Libretro-specific Notes
 ------------------------
-- Game Boy content can be loaded directly. This requires a Super Game Boy ROM
-  in the system directory, named SGB1.sfc or SGB2.sfc, chosen with the
-  "Super Game Boy ROM" core option. The "Super GameBoy" subsystem also works:
-  load the Game Boy game first, then the Super Game Boy ROM.
+- Game Boy, BS-X and Sufami Turbo content can be loaded directly. This
+  requires the matching ROM in the system directory:
+    Game Boy: SGB1.sfc or SGB2.sfc, chosen with the "Super Game Boy ROM"
+      core option
+    BS-X: BS-X.bin
+    Sufami Turbo: STBIOS.bin
+  The subsystems also work: load the game(s) first, then the add-on ROM. Two
+  Sufami Turbo cartridges at once can only be loaded as a subsystem.
 - States created with bsnes-libretro (based on v115) are compatible assuming
   the "accurate" PPU was used, and the coprocessor settings are the same.
 

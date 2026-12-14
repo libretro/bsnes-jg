@@ -97,7 +97,7 @@ static bool statecontexts = false;
 static bool bitmasks = false;
 static bool addon = false;
 static unsigned saveram = Bsnes::Memory::CartRAM;
-static std::vector<uint8_t> sgbrom;
+static std::vector<uint8_t> biosrom;
 static int hmult = 2;
 static int vmult = 1;
 
@@ -1044,25 +1044,21 @@ void retro_run(void) {
         Bsnes::runAhead(run_ahead_frames);
 }
 
-// Load the Super Game Boy ROM from the system directory for GB/GBC content
-static bool loadSgbRom() {
-    struct retro_variable var = { "bsnes_jg_sgb_bios", NULL };
-    std::string name = "SGB1.sfc";
-    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-        name = var.value;
-
+// Load an add-on BIOS from the system directory for GB, BS-X or ST content
+static bool loadBios(const std::string& name) {
     std::string path = sysdir + pss + name;
     std::ifstream file(path, std::ios::in | std::ios::binary);
     if (!file.is_open()) {
-        log_cb(RETRO_LOG_ERROR, "Super Game Boy ROM required for GB/GBC "
-            "content: %s not found\n", path.c_str());
+        log_cb(RETRO_LOG_ERROR, "%s required in the system directory: "
+            "%s not found\n", name.c_str(), path.c_str());
         return false;
     }
 
-    sgbrom.assign(std::istreambuf_iterator<char>(file),
+    biosrom.assign(std::istreambuf_iterator<char>(file),
         std::istreambuf_iterator<char>());
-    addoninfo.data = sgbrom.data();
-    addoninfo.size = sgbrom.size();
+    addoninfo.data = biosrom.data();
+    addoninfo.size = biosrom.size();
+    addon = true;
     return true;
 }
 
@@ -1075,7 +1071,7 @@ bool retro_load_game(const struct retro_game_info *info) {
     gamename = gamename.substr(gamename.find_last_of(pss) + 1);
     gamename = gamename.substr(0, gamename.find_last_of('.'));
 
-    // Load the game, with the Super Game Boy ROM for GB/GBC content
+    // Load the game, with its add-on BIOS for GB, BS-X and ST content
     cartinfo[0] = *info;
 
     std::string ext(info->path);
@@ -1083,12 +1079,24 @@ bool retro_load_game(const struct retro_game_info *info) {
     std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 
     if (ext == "gb" || ext == "gbc") {
-        if (!loadSgbRom())
+        struct retro_variable var = { "bsnes_jg_sgb_bios", NULL };
+        bool set = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
+            var.value;
+        if (!loadBios(set ? var.value : "SGB1.sfc"))
             return false;
 
-        addon = true;
         saveram = Bsnes::Memory::SGBCartRAM;
         Bsnes::setRomGB((const uint8_t*)info->data, info->size);
+    }
+    else if (ext == "bs") {
+        if (!loadBios("BS-X.bin"))
+            return false;
+    }
+    else if (ext == "st") {
+        if (!loadBios("STBIOS.bin"))
+            return false;
+
+        saveram = Bsnes::Memory::SufamiARAM;
     }
 
     return finishLoadGame();
@@ -1139,7 +1147,8 @@ void retro_unload_game(void) {
     Bsnes::unload();
     addon = false;
     saveram = Bsnes::Memory::CartRAM;
-    sgbrom.clear();
+    biosrom.clear();
+    cartinfo[0] = cartinfo[1] = addoninfo = retro_game_info();
 
     if (msu_file_audio.is_open())
         msu_file_audio.close();
