@@ -1276,7 +1276,9 @@ void PPU::Background::fetchNameTable() {
         }
       }
     } else {
-      if(hlookup & valid) hoffset = hpixel + (hlookup & ~7) + (hscroll & 7);
+      //the entry replaces all but the fine scroll, in units of the scroll
+      //registers, which are doubled in mode 6
+      if(hlookup & valid) hoffset = hpixel + (((hlookup & ~7) | (io.hoffset & 7)) << hires());
       if(vlookup & valid) voffset = vpixel + (vlookup);
     }
   }
