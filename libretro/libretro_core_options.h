@@ -289,6 +289,18 @@ struct retro_core_option_definition option_defs_us[] = {
       "off"
    },
    {
+      "bsnes_jg_sgb_bios",
+      "Super Game Boy ROM (Restart)",
+      "Super Game Boy ROM used when loading Game Boy content directly. It must "
+      "be in the system directory.",
+      {
+         { "SGB1.sfc", "SGB1.sfc (Default)" },
+         { "SGB2.sfc", "SGB2.sfc" },
+         { NULL, NULL },
+      },
+      "SGB1.sfc"
+   },
+   {
       "bsnes_jg_competition_timer",
       "Competition Timer",
       "Set the gameplay time for competition boards such as Campus Challenge '92 "

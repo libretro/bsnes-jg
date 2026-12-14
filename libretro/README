@@ -33,6 +33,10 @@ Justifier
 
 Libretro-specific Notes
 ------------------------
+- Game Boy content can be loaded directly. This requires a Super Game Boy ROM
+  in the system directory, named SGB1.sfc or SGB2.sfc, chosen with the
+  "Super Game Boy ROM" core option. The "Super GameBoy" subsystem also works:
+  load the Game Boy game first, then the Super Game Boy ROM.
 - States created with bsnes-libretro (based on v115) are compatible assuming
   the "accurate" PPU was used, and the coprocessor settings are the same.
 

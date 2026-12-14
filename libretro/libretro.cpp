@@ -17,6 +17,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <fstream>
 
 #include <samplerate.h>
@@ -95,6 +96,8 @@ static std::ifstream msu_file_data;
 static bool statecontexts = false;
 static bool bitmasks = false;
 static bool addon = false;
+static unsigned saveram = Bsnes::Memory::CartRAM;
+static std::vector<uint8_t> sgbrom;
 static int hmult = 2;
 static int vmult = 1;
 
@@ -1041,6 +1044,28 @@ void retro_run(void) {
         Bsnes::runAhead(run_ahead_frames);
 }
 
+// Load the Super Game Boy ROM from the system directory for GB/GBC content
+static bool loadSgbRom() {
+    struct retro_variable var = { "bsnes_jg_sgb_bios", NULL };
+    std::string name = "SGB1.sfc";
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+        name = var.value;
+
+    std::string path = sysdir + pss + name;
+    std::ifstream file(path, std::ios::in | std::ios::binary);
+    if (!file.is_open()) {
+        log_cb(RETRO_LOG_ERROR, "Super Game Boy ROM required for GB/GBC "
+            "content: %s not found\n", path.c_str());
+        return false;
+    }
+
+    sgbrom.assign(std::istreambuf_iterator<char>(file),
+        std::istreambuf_iterator<char>());
+    addoninfo.data = sgbrom.data();
+    addoninfo.size = sgbrom.size();
+    return true;
+}
+
 bool retro_load_game(const struct retro_game_info *info) {
     if (!prepareLoadGame())
         return false;
@@ -1050,8 +1075,22 @@ bool retro_load_game(const struct retro_game_info *info) {
     gamename = gamename.substr(gamename.find_last_of(pss) + 1);
     gamename = gamename.substr(0, gamename.find_last_of('.'));
 
-    // Load the game
+    // Load the game, with the Super Game Boy ROM for GB/GBC content
     cartinfo[0] = *info;
+
+    std::string ext(info->path);
+    ext = ext.substr(ext.find_last_of('.') + 1);
+    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+
+    if (ext == "gb" || ext == "gbc") {
+        if (!loadSgbRom())
+            return false;
+
+        addon = true;
+        saveram = Bsnes::Memory::SGBCartRAM;
+        Bsnes::setRomGB((const uint8_t*)info->data, info->size);
+    }
+
     return finishLoadGame();
 }
 
@@ -1099,6 +1138,8 @@ void retro_unload_game(void) {
         Bsnes::save();
     Bsnes::unload();
     addon = false;
+    saveram = Bsnes::Memory::CartRAM;
+    sgbrom.clear();
 
     if (msu_file_audio.is_open())
         msu_file_audio.close();
@@ -1129,7 +1170,7 @@ void *retro_get_memory_data(unsigned id) {
 
     switch (id) {
         case RETRO_MEMORY_SAVE_RAM: {
-            return Bsnes::getMemoryRaw(Bsnes::Memory::CartRAM).first;
+            return Bsnes::getMemoryRaw(saveram).first;
         }
         // RTC raw access does not work, but maybe one day
         /*case RETRO_MEMORY_RTC: {
@@ -1166,7 +1207,7 @@ size_t retro_get_memory_size(unsigned id) {
 
     switch (id) {
         case RETRO_MEMORY_SAVE_RAM: {
-            return Bsnes::getMemoryRaw(Bsnes::Memory::CartRAM).second;
+            return Bsnes::getMemoryRaw(saveram).second;
         }
         /*case RETRO_MEMORY_RTC: {
             if (Bsnes::getRtcPresent()) {
