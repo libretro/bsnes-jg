@@ -268,10 +268,18 @@ static const uint8_t SGB2BootROM[256] = {
   245,34,35,34,35,201,60,66,185,165,185,165,66,60,0,0,0,0,0,0,0,0,0,0,0,0,0,0,62,255,224,80,
 };
 
+//SameBoy saves more or less from one version to the next, and loads what its
+//other versions saved. Nothing else in a state varies, so a state that is not
+//the size this build expects holds a SameBoy state that much longer or shorter
+bool ICD::stateSize(unsigned saved, unsigned expected) {
+  loadSize = GB_get_save_state_size(&sameboy) + saved - expected;
+  return saved + GB_get_save_state_size(&sameboy) > expected;
+}
+
 void ICD::serialize(serializer& s) {
   Thread::serialize(s);
 
-  size_t size = GB_get_save_state_size(&sameboy);
+  size_t size = s.mode() == serializer::Load ? loadSize : GB_get_save_state_size(&sameboy);
   uint8_t *data = new uint8_t[size];
 
   if(s.mode() == serializer::Save) {

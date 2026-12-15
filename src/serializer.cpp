@@ -34,6 +34,10 @@ unsigned serializer::size() const {
   return _size;
 }
 
+unsigned serializer::capacity() const {
+  return _capacity;
+}
+
 serializer& serializer::operator=(const serializer& s) {
   if(_data) delete[] _data;
 

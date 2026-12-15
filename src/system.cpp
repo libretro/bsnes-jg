@@ -113,8 +113,10 @@ bool System::unserialize(serializer& s) {
     return false;
   }
 
-  if (!synchronize || serializeSize != (s.version == serializerVersion
-      ? information.serializeSize : serializeInit(s.version)))
+  unsigned expected = s.version == serializerVersion
+      ? information.serializeSize : serializeInit(s.version);
+  if (!synchronize || serializeSize > s.capacity() || (cartridge.has.ICD
+      ? !icd.stateSize(serializeSize, expected) : serializeSize != expected))
     return false;
 
   //older states lack what the chips were in the middle of: they were taken
