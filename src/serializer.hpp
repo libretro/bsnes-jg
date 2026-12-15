@@ -71,6 +71,7 @@ struct serializer {
   Mode mode() const;
   const uint8_t* data() const;
   unsigned size() const;
+  unsigned capacity() const;
 
   void setMode(Mode);
 

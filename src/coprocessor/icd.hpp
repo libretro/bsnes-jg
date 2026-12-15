@@ -53,6 +53,7 @@ struct ICD : Thread {
   uint8_t readIO(unsigned, uint8_t);
   void writeIO(unsigned, uint8_t);
 
+  bool stateSize(unsigned, unsigned);
   void serialize(serializer&);
 
   void setRom(const uint8_t*, size_t);
@@ -103,6 +104,7 @@ private:
 
   const uint8_t *romdata;
   size_t romsize;
+  size_t loadSize;
 
   struct Information {
     unsigned pathID = 0;
