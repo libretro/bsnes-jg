@@ -201,9 +201,12 @@ unsigned Cartridge::loadMap(std::string map, T& memory) {
   //ReadableMemory::read and WritableMemory::read are both a plain array index,
   //so either can take the fast read path. Only WritableMemory::write is plain;
   //ReadableMemory::write is gated on Memory::GlobalWriteEnable, so ROM keeps the
-  //function path for writes and that gate still applies.
+  //function path for writes and that gate still applies. Any other memory (the
+  //BS Memory, the SuperFX's ROM and RAM as the CPU sees them) decides what a
+  //read returns, so it keeps the function path for reads as well.
+  bool plain = std::is_same<T, ReadableMemory>::value || std::is_same<T, WritableMemory>::value;
   return bus.map(memfn(&T::read, &memory), memfn(&T::write, &memory), addr, size, base, mask,
-                 memory.data(), memory.size(), std::is_same<T, WritableMemory>::value);
+                 plain ? memory.data() : nullptr, memory.size(), std::is_same<T, WritableMemory>::value);
 }
 
 unsigned Cartridge::loadMap(
