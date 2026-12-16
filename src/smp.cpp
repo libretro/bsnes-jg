@@ -348,8 +348,8 @@ void SMP::wait(uint16_t addr, bool half) {
 }
 
 void SMP::waitIdle() {
-  stepIdle(cycleWaitStates[io.externalWaitStates]);
-  stepTimers(timerWaitStates[io.externalWaitStates]);
+  stepIdle(cycleWaitStates[io.internalWaitStates]);
+  stepTimers(timerWaitStates[io.internalWaitStates]);
 }
 
 void SMP::step(unsigned clocks) {
