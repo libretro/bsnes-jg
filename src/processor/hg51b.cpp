@@ -883,6 +883,8 @@ void HG51B::pull() {
 }
 
 uint32_t HG51B::algorithmADD(uint32_t x, uint32_t y) {
+  x &= 0xffffff;
+  y &= 0xffffff;
   int z = x + y;
   r.n = z & 0x800000;
   r.z = (z & 0xffffff) == 0;
@@ -899,7 +901,7 @@ uint32_t HG51B::algorithmAND(uint32_t x, uint32_t y) {
 }
 
 uint32_t HG51B::algorithmASR(uint32_t a, uint8_t s) {
-  if(s > 24) s = 0;
+  if((s &= 31) > 24) s = 0;
   a = signextend<int32_t,24>(a) >> s;
   r.n = a & 0x800000;
   r.z = a == 0;
@@ -911,14 +913,14 @@ uint64_t HG51B::algorithmMUL(uint32_t x, uint32_t y) {
 }
 
 uint32_t HG51B::algorithmOR(uint32_t x, uint32_t y) {
-  x = x | y;
+  x = (x | y) & 0xffffff;
   r.n = x & 0x800000;
   r.z = x == 0;
   return x & 0xffffff;
 }
 
 uint32_t HG51B::algorithmROR(uint32_t a, uint8_t s) {
-  if(s > 24) s = 0;
+  if((s &= 31) > 24) s = 0;
   a = (a >> s) | (a << (24 - s));
   r.n = a & 0x800000;
   r.z = a == 0;
@@ -926,15 +928,15 @@ uint32_t HG51B::algorithmROR(uint32_t a, uint8_t s) {
 }
 
 uint32_t HG51B::algorithmSHL(uint32_t a, uint8_t s) {
-  if(s > 24) s = 0;
-  a = a << s;
+  if((s &= 31) > 24) s = 0;
+  a = (a << s) & 0xffffff;
   r.n = a & 0x800000;
   r.z = a == 0;
   return a & 0xffffff;
 }
 
 uint32_t HG51B::algorithmSHR(uint32_t a, uint8_t s) {
-  if(s > 24) s = 0;
+  if((s &= 31) > 24) s = 0;
   a = a >> s;
   r.n = a & 0x800000;
   r.z = a == 0;
@@ -942,6 +944,8 @@ uint32_t HG51B::algorithmSHR(uint32_t a, uint8_t s) {
 }
 
 uint32_t HG51B::algorithmSUB(uint32_t x, uint32_t y) {
+  x &= 0xffffff;
+  y &= 0xffffff;
   int z = x - y;
   r.n = z & 0x800000;
   r.z = (z & 0xffffff) == 0;
@@ -957,14 +961,14 @@ uint32_t HG51B::algorithmSX(uint32_t x) {
 }
 
 uint32_t HG51B::algorithmXNOR(uint32_t x, uint32_t y) {
-  x = ~x ^ y;
+  x = (~x ^ y) & 0xffffff;
   r.n = x & 0x800000;
   r.z = x == 0;
   return x & 0xffffff;
 }
 
 uint32_t HG51B::algorithmXOR(uint32_t x, uint32_t y) {
-  x = x ^ y;
+  x = (x ^ y) & 0xffffff;
   r.n = x & 0x800000;
   r.z = x == 0;
   return x & 0xffffff;
@@ -1051,7 +1055,7 @@ void HG51B::instructionLDr(uint32_t& out, uint8_t reg) {
 }
 
 void HG51B::instructionLDr(uint16_t& out, uint8_t reg) {
-  out = r.gpr[reg];
+  out = r.gpr[reg] & 0x7fff;
 }
 
 void HG51B::instructionLD(uint32_t& out, uint8_t imm) {
