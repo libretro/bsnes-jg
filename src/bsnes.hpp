@@ -160,6 +160,11 @@ namespace Bsnes {
   void run();
 
   /**
+   * Run one frame of emulation with no video or audio output
+   */
+  void runQuiet();
+
+  /**
    * Run multiple frames of emulation in advance to reduce input latency
    * @param frames Number of frames to run ahead
    */

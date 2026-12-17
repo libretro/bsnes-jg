@@ -32,6 +32,7 @@ struct Gamepad : Controller {
 
   uint8_t data();
   void latch(bool);
+  void serialize(serializer&);
 
 private:
   using Controller::latch;
@@ -50,6 +51,7 @@ struct Justifier : Controller {
   uint8_t data() override;
   void latch(bool) override;
   void latch() override;
+  void serialize(serializer&) override;
 
 private:
   const bool chained;  //true if the second justifier is attached to the first
@@ -70,6 +72,7 @@ struct Mouse : Controller {
 
   uint8_t data();
   void latch(bool);
+  void serialize(serializer&);
 
 private:
   using Controller::latch;
@@ -94,6 +97,7 @@ struct SuperMultitap : Controller {
 
   uint8_t data();
   void latch(bool);
+  void serialize(serializer&);
 
 private:
   using Controller::latch;
@@ -117,6 +121,7 @@ struct SuperScope : Controller {
   uint8_t data() override;
   void latch(bool) override;
   void latch() override;
+  void serialize(serializer&) override;
 
 private:
   bool latched;
@@ -164,6 +169,7 @@ void Controller::iobit(bool data) {
 void ControllerPort::connect(unsigned deviceID, void *ptr, int (*cb)(const void*, unsigned, unsigned)) {
   if(system.loaded()) {
     delete device;
+    type = deviceID;
 
     switch(deviceID) { default:
       case ID::Device::None: device = new Controller(port); break;
@@ -189,7 +195,18 @@ void ControllerPort::unload() {
 }
 
 void ControllerPort::serialize(serializer& s) {
-  if (s.mode()) {}
+  if(s.version < 0x00020105) return;
+
+  // Every device is given the same space, so that the size of a state does
+  // not depend on what is plugged in. A state saved with another device in
+  // the port leaves the one that is there now as it is.
+  unsigned saved = type;
+  s.integer(saved);
+  const unsigned end = s.size() + 32;
+  if(device && saved == type) device->serialize(s);
+
+  uint8_t unused = 0;
+  while(s.size() < end) s.integer(unused);
 }
 
 Gamepad::Gamepad(unsigned deviceID) : Controller(deviceID) {
@@ -207,6 +224,11 @@ uint8_t Gamepad::data() {
   */
   bits = (bits << 1) | 1;
   return (bits >> 16) & 1;
+}
+
+void Gamepad::serialize(serializer& s) {
+  s.boolean(latched);
+  s.integer(bits);
 }
 
 void Gamepad::latch(bool data) {
@@ -314,6 +336,14 @@ uint8_t Justifier::data() {
   return 0; // unreachable
 }
 
+void Justifier::serialize(serializer& s) {
+  s.boolean(latched);
+  s.integer(counter);
+  s.boolean(active);
+  s.boolean(player1.trigger);
+  s.boolean(player1.start);
+}
+
 void Justifier::latch(bool data) {
   if(latched != data) {
     latched = data;
@@ -353,6 +383,12 @@ uint8_t Mouse::data() {
   unsigned ret = bits >> 31;
   bits = (bits << 1) | 1;
   return ret;
+}
+
+void Mouse::serialize(serializer& s) {
+  s.boolean(latched);
+  s.integer(bits);
+  s.integer(speed);
 }
 
 void Mouse::latch(bool data) {
@@ -444,6 +480,11 @@ uint8_t SuperMultitap::data() {
   padB.bits = (padB.bits << 1) | 1;
 
   return ((padA.bits >> 16) & 1) | ((padB.bits >> 15) & 2);
+}
+
+void SuperMultitap::serialize(serializer& s) {
+  s.boolean(latched);
+  for(Gamepad& gamepad : gamepads) s.integer(gamepad.bits);
 }
 
 void SuperMultitap::latch(bool data) {
@@ -541,6 +582,18 @@ uint8_t SuperScope::data() {
 
   bits = (bits << 1) | 1;
   return (bits >> 16) & 1;
+}
+
+void SuperScope::serialize(serializer& s) {
+  s.boolean(latched);
+  s.integer(counter);
+  s.integer(bits);
+  s.integer(x);
+  s.integer(y);
+  s.boolean(turbo);
+  s.boolean(oldturbo);
+  s.boolean(triggerlock);
+  s.boolean(pauselock);
 }
 
 void SuperScope::latch(bool data) {

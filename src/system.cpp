@@ -119,9 +119,9 @@ bool System::unserialize(serializer& s) {
       ? !icd.stateSize(serializeSize, expected) : serializeSize != expected))
     return false;
 
-  //older states lack what the chips were in the middle of: they were taken
-  //where nothing was, and need it cleared
-  if(s.version < serializerVersion) power(/* reset = */ false);
+  //states older than 0x00020104 lack what the chips were in the middle of: they
+  //were taken where nothing was, and need it cleared
+  if(s.version < 0x00020104) power(/* reset = */ false);
   serializeAll(s);
   return true;
 }
