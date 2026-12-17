@@ -72,18 +72,22 @@ void Bsnes::run() {
   SuperFamicom::system.run();
 }
 
+void Bsnes::runQuiet() {
+  SuperFamicom::system.runAhead = true;
+  SuperFamicom::system.run();
+  SuperFamicom::system.runAhead = false;
+}
+
 void Bsnes::runAhead(unsigned frames) {
   if (!frames)
     return;
 
-  SuperFamicom::system.runAhead = true;
-  SuperFamicom::system.run();
+  runQuiet();
   serializer s = SuperFamicom::system.serialize();
 
   for (unsigned i = 0; i < frames - 1; ++i)
-    SuperFamicom::system.run();
+    runQuiet();
 
-  SuperFamicom::system.runAhead = false;
   SuperFamicom::system.run();
   s.setMode(serializer::Mode::Load);
   SuperFamicom::system.unserialize(s);
