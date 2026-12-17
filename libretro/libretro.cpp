@@ -1026,7 +1026,16 @@ void retro_run(void) {
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &update) && update)
         check_variables(false);
 
-    Bsnes::run();
+    // A frame the frontend will neither show (bit 0) nor play (bit 1), such
+    // as the hidden frames of run-ahead, must be kept out of the resampler:
+    // its audio is not in the save state, so what is heard would be spliced
+    int av = 3;
+    environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av);
+
+    if (av & 3)
+        Bsnes::run();
+    else
+        Bsnes::runQuiet();
 }
 
 // Load an add-on BIOS from the system directory for GB, BS-X or ST content
