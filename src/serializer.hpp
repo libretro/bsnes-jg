@@ -53,8 +53,9 @@ struct serializer;
    0x00020104: SPC7110, BS Memory, PPU sprite fetch, SMP, SuperFX, Hitachi
                DSP, ARM DSP, SA-1 and CPU stackless state; no ARM THUMB
                flags. A state can be taken at the end of any frame
+   0x00020105: controller state
 */
-static const unsigned serializerVersion = 0x00020104;
+static const unsigned serializerVersion = 0x00020105;
 
 template<typename T>
 struct has_serialize {

@@ -50,6 +50,7 @@ struct Controller {
   virtual uint8_t data() { return 0; }
   virtual void latch(bool) {}
   virtual void latch() {}  // light guns
+  virtual void serialize(serializer&) {}
 
   const unsigned port;
   void *udata = nullptr;
@@ -64,6 +65,7 @@ struct ControllerPort {
   void serialize(serializer&);
 
   unsigned port;
+  unsigned type = 0;
   Controller* device = nullptr;
 };
 
