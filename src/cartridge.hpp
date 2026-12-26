@@ -98,11 +98,17 @@ private:
   std::string loadBoard(std::string);
   void loadBSMemory(std::string);
 
-  void loadMemory(Memory&, std::string);
+  void loadMemory(Memory&, std::string, bool = false);
   template<typename T> unsigned loadMap(std::string, T&);
   unsigned loadMap(std::string, const std::function<uint8_t (unsigned, uint8_t)>&, const std::function<void (unsigned, uint8_t)>&);
 
-  void saveMemory(Memory&, std::string);
+  //what save() writes out, noted as each memory is loaded
+  struct Save {
+    std::string name;
+    uint8_t* data;
+    unsigned size;
+  };
+  std::vector<Save> saves;
 
   std::string board;
   std::string forceRegion;
