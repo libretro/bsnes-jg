@@ -49,12 +49,6 @@ struct Oscillator {
   unsigned _frequency;
 };
 
-struct Slot {
-  Slot& type(std::string);
-  std::string text() const;
-  std::string _type;
-};
-
 struct BSMemory {
   BSMemory(std::vector<uint8_t>&, std::string);
   explicit operator bool() const;
@@ -63,19 +57,6 @@ struct BSMemory {
 private:
   std::vector<uint8_t>& data;
   std::string location;
-};
-
-struct GameBoy {
-  GameBoy(std::vector<uint8_t>&, std::string);
-  explicit operator bool() const;
-  std::string manifest() const;
-
-private:
-  std::vector<uint8_t>& data;
-  std::string location;
-  unsigned headerAddress = 0;
-
-  uint8_t read(unsigned) const;
 };
 
 struct SufamiTurbo {

@@ -161,7 +161,6 @@ static const uint8_t hitachidspStaticDataROM[3072] = {
 };
 
 static Game game;
-static Game slotGameBoy;
 static Game slotBSMemory;
 static Game slotSufamiTurboA;
 static Game slotSufamiTurboB;
@@ -343,7 +342,6 @@ bool Cartridge::load() {
   has = {};
   saves.clear();
   game = {};
-  slotGameBoy = {};
   slotBSMemory = {};
   slotSufamiTurboA = {};
   slotSufamiTurboB = {};
