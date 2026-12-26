@@ -66,8 +66,9 @@
 
 // Audio/Video buffers
 static uint32_t vbuf[(VIDEO_WIDTH * (VIDEO_HEIGHT + 8)) << 3];
-static float abuf[(SAMPLERATE / 50) << 1];
-static int16_t abuf_out[(SAMPLERATE / 50) << 1];
+#define ABUF_SIZE ((SAMPLERATE / 50 + 8) << 1) // A PAL frame, and some room
+static float abuf[ABUF_SIZE];
+static int16_t abuf_out[ABUF_SIZE];
 
 // NTSC filter, and the buffer it outputs to while it is enabled
 static snes_ntsc_t ntsc;
@@ -84,7 +85,6 @@ static int c_luminance = 100;
 static int c_saturation = 100;
 static int c_gamma = 120;
 static int ntsc_filter = 0;
-static int low_latency_audio = 0;
 
 // Variables used at runtime
 static std::string sysdir;
@@ -295,11 +295,6 @@ static void check_variables(bool first_run) {
         // DIP Switches at 0 is 3 minutes, 15 is 18 minutes
         if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var))
             Bsnes::setDIPSwitches((atoi(var.value) & 0xff) - 3);
-
-        var.key = "bsnes_jg_low_latency_audio";
-        var.value = NULL;
-        if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var))
-            low_latency_audio = !strcmp(var.value, "on");
     }
 
     // SPC Interpolation Algorithm
@@ -812,9 +807,7 @@ static bool finishLoadGame() {
     }
 
     // Set up audio/video
-    unsigned spf = low_latency_audio ?
-        48 : (SAMPLERATE / (Bsnes::getRegion() ? TIMING_PAL : TIMING_NTSC));
-    Bsnes::setAudioSpec({double(SAMPLERATE), spf << 1, 0, abuf, nullptr, &audioFrame});
+    Bsnes::setAudioSpec({double(SAMPLERATE), 0, abuf, nullptr, &audioFrame});
     Bsnes::setVideoSpec({vbuf, nullptr, &videoFrame});
 
     // Power up!
