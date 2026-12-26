@@ -33,9 +33,8 @@ namespace Bsnes {
      */
     typedef struct _Spec {
       double freq;                      /**< Output frequency (Hz) */
-      unsigned spf;                     /**< Samples per frame (approx) */
       unsigned rsqual;                  /**< Resampler quality: 0-2 for fast, medium, or best */
-      float *buf;                       /**< Buffer for internally resampled and mixed audio samples */
+      float *buf;                       /**< Buffer for a frame of resampled and mixed audio samples */
       void *ptr;                        /**< User data passed to callback */
       void (*cb)(const void*, size_t);  /**< Callback for audio output */
     } Spec;

@@ -18,19 +18,23 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <cstring>
 
 #include "audio.hpp"
 #include "serializer.hpp"
 #include "system.hpp"
 
+#include "cpu.hpp"
 #include "dsp.hpp"
+#include "smp.hpp"
 
 #include "snes_spc/spc_dsp.h"
 
 namespace SuperFamicom {
 
 static Stream *stream;
+static int sampleClock; //clocks since the last sample was output
 
 DSP dsp;
 
@@ -70,17 +74,39 @@ void DSP::serialize(serializer& s) {
 void DSP::main() {
   spc_dsp_run(1);
   clock += 2;
+  sampleClock += 2;
 
   int count = spc_dsp_sample_count();
   if(count > 0) {
-    if(!system.runAhead) {
-      for(int n = 0; n < count; n += 2) {
-        int16_t left  = samplebuffer[n + 0];
-        int16_t right = samplebuffer[n + 1];
-        stream->sample(left, right);
-      }
+    sampleClock = 0;
+    for(int n = 0; n < count; n += 2) {
+      int16_t left  = samplebuffer[n + 0];
+      int16_t right = samplebuffer[n + 1];
+      stream->sample(left, right);
     }
     spc_dsp_set_output(samplebuffer, 8192);
+  }
+}
+
+//the SMP runs ahead of the CPU, so at the end of a frame the newest samples
+//are from after it: they are kept out of its audio, for the next frame's.
+//a frame that is not heard keeps them too, as the next one may be heard
+void DSP::frame(bool end) {
+  //where the last sample was output: one is output every 64 clocks
+  int64_t clocks = smp.clock / (int64_t)cpu.frequency + clock - sampleClock;
+  stream->ahead = clocks > 0 ? ((clocks + 63) / 64) << 1 : 0;
+
+  std::vector<float>& queue = stream->queue_in;
+  const size_t ahead = std::min(stream->ahead, queue.size());
+
+  if(!end) {
+    //the samples kept are not in a state, so after one is loaded there can
+    //be more than it is ahead by: the oldest are for the time between. when
+    //there are fewer, none are made up, and the frame has that many less
+    queue.resize(ahead);
+  }
+  else if(system.runAhead) {
+    queue.erase(queue.begin(), queue.end() - ahead);
   }
 }
 

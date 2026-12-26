@@ -1138,7 +1138,7 @@ void jg_setup_video(void) {
 }
 
 void jg_setup_audio(void) {
-    Bsnes::setAudioSpec({double(SAMPLERATE), audinfo.spf,
+    Bsnes::setAudioSpec({double(SAMPLERATE),
         unsigned(settings_bsnes[RSQUAL].val),
 #if JG_VERSION_NUMBER >= 10100
         (float*)audinfo.buf, udata_audio, &audioFrame});

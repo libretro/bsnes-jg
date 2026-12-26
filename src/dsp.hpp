@@ -26,6 +26,7 @@ struct DSP {
   uint8_t apuram[64 * 1024] = {};
 
   void main();
+  void frame(bool);
   uint8_t read(uint8_t);
   void write(uint8_t, uint8_t);
 
