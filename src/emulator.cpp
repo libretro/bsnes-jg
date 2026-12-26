@@ -48,22 +48,14 @@ void Game::load(std::string text) {
   }
 }
 
-bool Game::memory(Game::Memory& mem, std::string node) {
-  if (node.empty()) return false;
+bool Game::memory(Game::Memory& mem, const Game::Memory& node) {
   for (Game::Memory& m : memoryList) {
-    std::string type = BML::search(node, {"memory", "type"});
-    std::string strsize = BML::search(node, {"memory", "size"});
-    unsigned size = strsize.empty() ? 0 : std::stoi(strsize, nullptr, 16);
-    std::string content = BML::search(node, {"memory", "content"});
-    std::string manufacturer = BML::search(node, {"memory", "manufacturer"});
-    std::string architecture = BML::search(node, {"memory", "architecture"});
-    std::string identifier = BML::search(node, {"memory", "identifier"});
-    if((!type.empty() && type != m.type)
-        || (size && size != m.size)
-        || (!content.empty() && content != m.content)
-        || (!manufacturer.empty() && manufacturer != m.manufacturer)
-        || (!architecture.empty() && architecture != m.architecture)
-        || (!identifier.empty() && identifier != m.identifier))
+    if((!node.type.empty() && node.type != m.type)
+        || (node.size && node.size != m.size)
+        || (!node.content.empty() && node.content != m.content)
+        || (!node.manufacturer.empty() && node.manufacturer != m.manufacturer)
+        || (!node.architecture.empty() && node.architecture != m.architecture)
+        || (!node.identifier.empty() && node.identifier != m.identifier))
       continue;
     mem = m;
     return true;

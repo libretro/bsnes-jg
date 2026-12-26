@@ -21,6 +21,8 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace SuperFamicom {
 
@@ -32,7 +34,7 @@ struct Game {
   struct Oscillator;
 
   void load(std::string);
-  bool memory(Game::Memory&, std::string);
+  bool memory(Game::Memory&, const Game::Memory&);
 
   struct Memory {
     Memory() = default;
@@ -41,12 +43,12 @@ struct Game {
     std::string name() const;
 
     std::string type;
-    unsigned size;
+    unsigned size = 0;
     std::string content;
     std::string manufacturer;
     std::string architecture;
     std::string identifier;
-    bool nonVolatile;
+    bool nonVolatile = true;
   };
 
   struct Oscillator {
@@ -70,6 +72,53 @@ struct Game {
   std::vector<uint8_t> exprom;
   std::vector<Game::Memory> memoryList;
   std::vector<Game::Oscillator> oscillatorList;
+};
+
+//what is on a cartridge's circuit board, and where each part is on the bus
+struct Board {
+  struct Map {
+    std::string address;
+    unsigned size = 0;
+    unsigned base = 0;
+    unsigned mask = 0;
+  };
+
+  //matched against the game's memory by whichever of its fields are set
+  struct Memory : Game::Memory {
+    std::vector<Map> maps;
+  };
+
+  struct Slot {
+    std::string type;
+    std::vector<Map> maps;
+    std::vector<Map> rom;  //Sufami Turbo
+    std::vector<Map> ram;
+  };
+
+  struct Processor {
+    std::string architecture;
+    std::string identifier;
+    std::vector<Map> maps;
+    std::vector<Memory> memory;
+
+    struct {
+      std::vector<Map> maps;
+      std::vector<Memory> memory;
+      std::vector<Slot> slots;
+    } mcu;
+  };
+
+  struct RTC {
+    std::string manufacturer;
+    std::vector<Map> maps;
+    std::vector<Memory> memory;
+  };
+
+  std::vector<Memory> memory;
+  std::vector<Processor> processors;
+  std::vector<Slot> slots;  //every slot, including those behind a processor
+  std::vector<RTC> rtc;
+  bool dip = false;
 };
 
 }

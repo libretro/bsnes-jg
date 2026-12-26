@@ -79,7 +79,113 @@ std::string gendoc(std::istream& is, std::string parent, std::string child, std:
     return {};
 }
 
-std::string searchBoard(std::string text, std::string board) {
+//a child's value without the spaces before it, or nothing if there is no such child
+static std::string value(const byuuML::document& doc, const byuuML::node& node, const char* name) {
+    for (auto&& child : byuuML::node_in_document(node, doc)) {
+        if (child.get_name() == name) {
+            std::string str(child.get_data());
+            str.erase(0, str.find_first_not_of(' '));
+            return str;
+        }
+    }
+
+    return {};
+}
+
+static unsigned hex(const std::string& str) {
+    return str.empty() ? 0 : std::stoi(str, nullptr, 16);
+}
+
+static void maps(std::vector<SuperFamicom::Board::Map>& out, const byuuML::document& doc, const byuuML::node& node) {
+    for (auto&& child : byuuML::node_in_document(node, doc)) {
+        if (child.get_name() != "map") continue;
+        SuperFamicom::Board::Map map;
+        map.address = value(doc, child, "address");
+        map.size = hex(value(doc, child, "size"));
+        map.base = hex(value(doc, child, "base"));
+        map.mask = hex(value(doc, child, "mask"));
+        out.push_back(map);
+    }
+}
+
+static SuperFamicom::Board::Memory memory(const byuuML::document& doc, const byuuML::node& node) {
+    SuperFamicom::Board::Memory mem;
+    mem.type = value(doc, node, "type");
+    mem.size = hex(value(doc, node, "size"));
+    mem.content = value(doc, node, "content");
+    mem.manufacturer = value(doc, node, "manufacturer");
+    mem.architecture = value(doc, node, "architecture");
+    mem.identifier = value(doc, node, "identifier");
+    maps(mem.maps, doc, node);
+    return mem;
+}
+
+static SuperFamicom::Board::Slot slot(const byuuML::document& doc, const byuuML::node& node) {
+    SuperFamicom::Board::Slot s;
+    s.type = value(doc, node, "type");
+    maps(s.maps, doc, node);
+    for (auto&& child : byuuML::node_in_document(node, doc)) {
+        if (child.get_name() == "rom") maps(s.rom, doc, child);
+        else if (child.get_name() == "ram") maps(s.ram, doc, child);
+    }
+    return s;
+}
+
+static void convert(SuperFamicom::Board& board, const byuuML::document& doc, const byuuML::node& node) {
+    board = SuperFamicom::Board();
+
+    for (auto&& child : byuuML::node_in_document(node, doc)) {
+        const std::string& name = child.get_name();
+        if (name == "memory") {
+            board.memory.push_back(memory(doc, child));
+        }
+        else if (name == "slot") {
+            board.slots.push_back(slot(doc, child));
+        }
+        else if (name == "rtc") {
+            SuperFamicom::Board::RTC rtc;
+            rtc.manufacturer = value(doc, child, "manufacturer");
+            maps(rtc.maps, doc, child);
+            for (auto&& c : byuuML::node_in_document(child, doc)) {
+                if (c.get_name() == "memory") rtc.memory.push_back(memory(doc, c));
+            }
+            board.rtc.push_back(rtc);
+        }
+        else if (name == "processor") {
+            SuperFamicom::Board::Processor p;
+            p.architecture = value(doc, child, "architecture");
+            p.identifier = value(doc, child, "identifier");
+            maps(p.maps, doc, child);
+            for (auto&& c : byuuML::node_in_document(child, doc)) {
+                if (c.get_name() == "memory") {
+                    p.memory.push_back(memory(doc, c));
+                }
+                else if (c.get_name() == "slot") {
+                    board.slots.push_back(slot(doc, c));
+                }
+                else if (c.get_name() == "dip") {
+                    //only the first processor is asked
+                    if (board.processors.empty()) board.dip = true;
+                }
+                else if (c.get_name() == "mcu") {
+                    maps(p.mcu.maps, doc, c);
+                    for (auto&& m : byuuML::node_in_document(c, doc)) {
+                        if (m.get_name() == "memory") {
+                            p.mcu.memory.push_back(memory(doc, m));
+                        }
+                        else if (m.get_name() == "slot") {
+                            p.mcu.slots.push_back(slot(doc, m));
+                            board.slots.push_back(p.mcu.slots.back());
+                        }
+                    }
+                }
+            }
+            board.processors.push_back(p);
+        }
+    }
+}
+
+bool board(const std::string& text, const std::string& name, SuperFamicom::Board& out) {
     std::stringstream ss;
     ss << text;
     std::istream& is = ss;
@@ -88,41 +194,32 @@ std::string searchBoard(std::string text, std::string board) {
     byuuML::document doc(bmlreader);
 
     for (auto&& node : doc) {
-        byuuML::cursor c = node.query(doc, "board");
-        if (c) {
-            std::string b = c.value<std::string>();
-            b.erase(0, b.find_first_not_of(' '));
-            if (b == board) {
-                std::stringstream out;
-                dumpnode(out, doc, node);
-                return out.str();
-            }
-            else if (b.find("(") != std::string::npos) {
-                std::string v = b;
-                v.erase(0, v.find_first_of("(") + 1);
-                v.erase(v.find_first_of(")"), v.length());
-                b.erase(b.find_last_of('-') + 1, b.length());
+        if (node.get_name() != "board") continue;
 
-                std::vector<std::string> ver;
-                std::stringstream ss_ver(v);
+        std::string b = node.get_data();
+        b.erase(0, b.find_first_not_of(' '));
+        if (b == name) {
+            convert(out, doc, node);
+            return true;
+        }
+        else if (b.find("(") != std::string::npos) {
+            std::string v = b;
+            v.erase(0, v.find_first_of("(") + 1);
+            v.erase(v.find_first_of(")"), v.length());
+            b.erase(b.find_last_of('-') + 1, b.length());
 
-                while(std::getline(ss_ver, v, ',')) {
-                    ver.push_back(v);
-                }
+            std::stringstream ss_ver(v);
 
-                for (std::string& version : ver) {
-                    std::string boardversion = b + version;
-                    if (boardversion == board) {
-                        std::stringstream out;
-                        dumpnode(out, doc, node);
-                        return out.str();
-                    }
+            while(std::getline(ss_ver, v, ',')) {
+                if (b + v == name) {
+                    convert(out, doc, node);
+                    return true;
                 }
             }
         }
     }
 
-    return {};
+    return false;
 }
 
 std::string search(std::string text, std::vector<std::string> terms) {
@@ -197,24 +294,6 @@ std::vector<std::string> searchList(std::string text, std::string term) {
 
     for (auto&& node : doc) {
         traverse(ret, doc, node, term);
-    }
-
-    return ret;
-}
-
-std::vector<std::string> searchListShallow(std::string text, std::string parent, std::string child) {
-    std::stringstream ss;
-    ss << text;
-    std::istream& is = ss;
-    std::vector<std::string> ret;
-
-    streamreader bmlreader(is);
-    byuuML::document doc(bmlreader);
-
-    for(auto&& c : doc[parent][child]) {
-        std::stringstream out;
-        dumpnode(out, doc, c.get_node());
-        ret.push_back(out.str());
     }
 
     return ret;
