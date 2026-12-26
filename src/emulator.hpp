@@ -24,6 +24,8 @@
 #include <string>
 #include <vector>
 
+#include "memory.hpp"
+
 namespace SuperFamicom {
 
 //incremented only when serialization format changes
@@ -77,7 +79,8 @@ struct Game {
 //what is on a cartridge's circuit board, and where each part is on the bus
 struct Board {
   struct Map {
-    std::string address;
+    std::vector<Bus::Range> banks;
+    std::vector<Bus::Range> addresses;
     unsigned size = 0;
     unsigned base = 0;
     unsigned mask = 0;

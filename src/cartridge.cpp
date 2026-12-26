@@ -200,7 +200,7 @@ void Cartridge::loadMaps(const std::vector<Board::Map>& maps, T& memory) {
     //BS Memory, the SuperFX's ROM and RAM as the CPU sees them) decides what a
     //read returns, so it keeps the function path for reads as well.
     bool plain = std::is_same<T, ReadableMemory>::value || std::is_same<T, WritableMemory>::value;
-    bus.map(memfn(&T::read, &memory), memfn(&T::write, &memory), map.address, size, map.base, map.mask,
+    bus.map(memfn(&T::read, &memory), memfn(&T::write, &memory), map.banks, map.addresses, size, map.base, map.mask,
             plain ? memory.data() : nullptr, memory.size(), std::is_same<T, WritableMemory>::value);
   }
 }
@@ -211,7 +211,7 @@ void Cartridge::loadMaps(
   const std::function<void  (unsigned, uint8_t)>& writer
 ) {
   for (const Board::Map& map : maps) {
-    bus.map(reader, writer, map.address, map.size, map.base, map.mask);
+    bus.map(reader, writer, map.banks, map.addresses, map.size, map.base, map.mask);
   }
 }
 
@@ -949,7 +949,7 @@ bool Cartridge::load() {
   if (openFileCallback(udata_v, "msu1/data.rom", msu1file)) {
     msu1file.clear();
     has.MSU1 = true;
-    bus.map(memfn(&MSU1::readIO, &msu1), memfn(&MSU1::writeIO, &msu1), "00-3f,80-bf:2000-2007");
+    bus.map(memfn(&MSU1::readIO, &msu1), memfn(&MSU1::writeIO, &msu1), {{0x00, 0x3f}, {0x80, 0xbf}}, {{0x2000, 0x2007}});
   }
 
   //Game Boy

@@ -96,11 +96,28 @@ static unsigned hex(const std::string& str) {
     return str.empty() ? 0 : std::stoi(str, nullptr, 16);
 }
 
+//"00-3f,80-bf" as ranges; a single number is a range of one
+static std::vector<SuperFamicom::Bus::Range> ranges(const std::string& list) {
+    std::vector<SuperFamicom::Bus::Range> out;
+    std::stringstream ss(list);
+
+    for (std::string str; std::getline(ss, str, ',');) {
+        size_t dash = str.find('-');
+        unsigned lo = std::stoul(str, nullptr, 16);
+        out.push_back({lo, dash == std::string::npos ? lo : (unsigned)std::stoul(str.substr(dash + 1), nullptr, 16)});
+    }
+
+    return out;
+}
+
 static void maps(std::vector<SuperFamicom::Board::Map>& out, const byuuML::document& doc, const byuuML::node& node) {
     for (auto&& child : byuuML::node_in_document(node, doc)) {
         if (child.get_name() != "map") continue;
         SuperFamicom::Board::Map map;
-        map.address = value(doc, child, "address");
+        const std::string address = value(doc, child, "address");
+        size_t colon = address.find(':');
+        map.banks = ranges(address.substr(0, colon));
+        map.addresses = ranges(address.substr(colon + 1));
         map.size = hex(value(doc, child, "size"));
         map.base = hex(value(doc, child, "base"));
         map.mask = hex(value(doc, child, "mask"));

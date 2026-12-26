@@ -1413,20 +1413,20 @@ void CPU::power(bool reset) {
   reader = memfn(&CPU::readRAM, this);
   writer = memfn(&CPU::writeRAM, this);
   //readRAM/writeRAM are a plain wram[] index with no side effects
-  bus.map(reader, writer, "00-3f,80-bf:0000-1fff", 0x2000, 0, 0, wram, sizeof(wram), true);
-  bus.map(reader, writer, "7e-7f:0000-ffff", 0x20000, 0, 0, wram, sizeof(wram), true);
+  bus.map(reader, writer, {{0x00, 0x3f}, {0x80, 0xbf}}, {{0x0000, 0x1fff}}, 0x2000, 0, 0, wram, sizeof(wram), true);
+  bus.map(reader, writer, {{0x7e, 0x7f}}, {{0x0000, 0xffff}}, 0x20000, 0, 0, wram, sizeof(wram), true);
 
   reader = memfn(&CPU::readAPU, this);
   writer = memfn(&CPU::writeAPU, this);
-  bus.map(reader, writer, "00-3f,80-bf:2140-217f");
+  bus.map(reader, writer, {{0x00, 0x3f}, {0x80, 0xbf}}, {{0x2140, 0x217f}});
 
   reader = memfn(&CPU::readCPU, this);
   writer = memfn(&CPU::writeCPU, this);
-  bus.map(reader, writer, "00-3f,80-bf:2180-2183,4016-4017,4200-421f");
+  bus.map(reader, writer, {{0x00, 0x3f}, {0x80, 0xbf}}, {{0x2180, 0x2183}, {0x4016, 0x4017}, {0x4200, 0x421f}});
 
   reader = memfn(&CPU::readDMA, this);
   writer = memfn(&CPU::writeDMA, this);
-  bus.map(reader, writer, "00-3f,80-bf:4300-437f");
+  bus.map(reader, writer, {{0x00, 0x3f}, {0x80, 0xbf}}, {{0x4300, 0x437f}});
 
   if(!reset) random.array(wram, sizeof(wram));
 
