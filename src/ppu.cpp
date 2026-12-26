@@ -2673,7 +2673,7 @@ void PPU::power(bool reset) {
 
   std::function<uint8_t (unsigned, uint8_t)> reader = memfn(&PPU::readIO, this);
   std::function<void  (unsigned, uint8_t)> writer = memfn(&PPU::writeIO, this);
-  bus.map(reader, writer, "00-3f,80-bf:2100-213f");
+  bus.map(reader, writer, {{0x00, 0x3f}, {0x80, 0xbf}}, {{0x2100, 0x213f}});
 
   if(!reset) random.array((uint8_t*)vram.data, sizeof(vram.data));
 

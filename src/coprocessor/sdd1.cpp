@@ -397,7 +397,7 @@ void SDD1::unload() {
 void SDD1::power() {
   //hook S-CPU DMA MMIO registers to gather information for struct dma[];
   //buffer address and transfer size information for use in SDD1::mcu_read()
-  bus.map(memfn(&SDD1::dmaRead, &sdd1), memfn(&SDD1::dmaWrite, &sdd1), "00-3f,80-bf:4300-437f");
+  bus.map(memfn(&SDD1::dmaRead, &sdd1), memfn(&SDD1::dmaWrite, &sdd1), {{0x00, 0x3f}, {0x80, 0xbf}}, {{0x4300, 0x437f}});
 
   r4800 = 0x00;
   r4801 = 0x00;

@@ -18,8 +18,6 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <sstream>
-#include <string>
 #include <vector>
 
 #include "memory.hpp"
@@ -63,7 +61,8 @@ void Bus::reset() {
 unsigned Bus::map(
   const std::function<uint8_t (unsigned, uint8_t)>& read,
   const std::function<void  (unsigned, uint8_t)>& write,
-  const std::string& addr, unsigned size, unsigned base, unsigned mask,
+  const std::vector<Range>& banks, const std::vector<Range>& addrs,
+  unsigned size, unsigned base, unsigned mask,
   uint8_t* fastData, unsigned fastCapacity, bool fastWritable
 ) {
   unsigned id = 1;
@@ -79,34 +78,10 @@ unsigned Bus::map(
   unsigned fastBase = 0;     //target[] at the start of that page
   bool fastOk = false;       //page still a candidate
 
-  std::stringstream ss(addr);
-  std::vector<std::string> p;
-  for (std::string i; std::getline(ss, i, ':'); p.push_back(i));
-
-  ss.clear(); ss.str(p[0]);
-  std::vector<std::string> banks;
-  for (std::string i; std::getline(ss, i, ','); banks.push_back(i));
-
-  ss.clear(); ss.str(p[1]);
-  std::vector<std::string> addrs;
-  for (std::string i; std::getline(ss, i, ','); addrs.push_back(i));
-
-  for (std::string& bank : banks) {
-    ss.clear(); ss.str(bank);
-    std::vector<unsigned> bankRange;
-    for (std::string i; std::getline(ss, i, '-');
-      bankRange.push_back(std::stoul(i, nullptr, 16)));
-    if (bankRange.size() == 1) bankRange.push_back(bankRange[0]);
-
-    for (std::string& addr2 : addrs) {
-      ss.clear(); ss.str(addr2);
-      std::vector<unsigned> addrRange;
-      for (std::string i; std::getline(ss, i, '-');
-        addrRange.push_back(std::stoul(i, nullptr, 16)));
-      if (addrRange.size() == 1) addrRange.push_back(addrRange[0]);
-
-      for(unsigned bank2 = bankRange[0]; bank2 <= bankRange[1]; ++bank2) {
-        for(unsigned addr3 = addrRange[0]; addr3 <= addrRange[1]; ++addr3) {
+  for (const Range& bank : banks) {
+    for (const Range& addr : addrs) {
+      for(unsigned bank2 = bank.lo; bank2 <= bank.hi; ++bank2) {
+        for(unsigned addr3 = addr.lo; addr3 <= addr.hi; ++addr3) {
           unsigned pid = lookup[bank2 << 16 | addr3];
           if(pid && --counter[pid] == 0) {
             reader[pid] = nullptr;
@@ -147,33 +122,11 @@ unsigned Bus::map(
   return id;
 }
 
-void Bus::unmap(const std::string& addr) {
-  std::stringstream ss(addr);
-  std::vector<std::string> p;
-  for (std::string i; std::getline(ss, i, ':'); p.push_back(i));
-
-  ss.clear(); ss.str(p[0]);
-  std::vector<std::string> banks;
-  for (std::string i; std::getline(ss, i, ','); banks.push_back(i));
-
-  ss.clear(); ss.str(p[1]);
-  std::vector<std::string> addrs;
-  for (std::string i; std::getline(ss, i, ','); addrs.push_back(i));
-
-  for (std::string& bank : banks) {
-    ss.clear(); ss.str(bank);
-    std::vector<unsigned> bankRange;
-    for (std::string i; std::getline(ss, i, '-');
-      bankRange.push_back(std::stoul(i, nullptr, 16)));
-
-    for (std::string& addr2 : addrs) {
-      ss.clear(); ss.str(addr2);
-      std::vector<unsigned> addrRange;
-      for (std::string i; std::getline(ss, i, '-');
-        addrRange.push_back(std::stoul(i, nullptr, 16)));
-
-      for(unsigned bank2 = bankRange[0]; bank2 <= bankRange[1]; ++bank2) {
-        for(unsigned addr3 = addrRange[0]; addr3 <= addrRange[1]; ++addr3) {
+void Bus::unmap(const std::vector<Range>& banks, const std::vector<Range>& addrs) {
+  for (const Range& bank : banks) {
+    for (const Range& addr : addrs) {
+      for(unsigned bank2 = bank.lo; bank2 <= bank.hi; ++bank2) {
+        for(unsigned addr3 = addr.lo; addr3 <= addr.hi; ++addr3) {
           unsigned pid = lookup[bank2 << 16 | addr3];
           if(pid && --counter[pid] == 0) {
             reader[pid] = nullptr;

@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace SuperFamicom {
 
@@ -77,6 +78,12 @@ private:
 };
 
 struct Bus {
+  //a run of banks or of addresses within a bank, both ends included
+  struct Range {
+    unsigned lo;
+    unsigned hi;
+  };
+
   inline static unsigned mirror(unsigned, unsigned);
   inline static unsigned reduce(unsigned, unsigned);
 
@@ -89,10 +96,11 @@ struct Bus {
   unsigned map(
     const std::function<uint8_t (unsigned, uint8_t)>&,
     const std::function<void (unsigned, uint8_t)>&,
-    const std::string&, unsigned = 0, unsigned = 0, unsigned = 0,
+    const std::vector<Range>&, const std::vector<Range>&,
+    unsigned = 0, unsigned = 0, unsigned = 0,
     uint8_t* = nullptr, unsigned = 0, bool = false
   );
-  void unmap(const std::string&);
+  void unmap(const std::vector<Range>&, const std::vector<Range>&);
 
 private:
   //Direct-pointer fast path. A page qualifies only when a single mapping covers

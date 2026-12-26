@@ -30,12 +30,12 @@
 namespace SuperFamicom {
 
 Satellaview::Satellaview() {
-  bus.map(memfn(&Satellaview::read, this), memfn(&Satellaview::write, this), "00-3f,80-bf:2188-219f");
+  bus.map(memfn(&Satellaview::read, this), memfn(&Satellaview::write, this), {{0x00, 0x3f}, {0x80, 0xbf}}, {{0x2188, 0x219f}});
   regs = {};
 }
 
 Satellaview::~Satellaview() {
-  bus.unmap("00-3f,80-bf:2188-219f");
+  bus.unmap({{0x00, 0x3f}, {0x80, 0xbf}}, {{0x2188, 0x219f}});
 }
 
 uint8_t Satellaview::read(unsigned addr, uint8_t data) {

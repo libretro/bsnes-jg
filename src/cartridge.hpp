@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "emulator.hpp"
 #include "memory.hpp"
 #include "serializer.hpp"
 
@@ -95,16 +96,22 @@ struct Cartridge {
   } has;
 
 private:
-  std::string loadBoard(std::string);
-  void loadBSMemory(std::string);
+  bool loadBoard(std::string);
+  void loadBSMemory(const Board::Slot&);
 
-  void loadMemory(Memory&, std::string);
-  template<typename T> unsigned loadMap(std::string, T&);
-  unsigned loadMap(std::string, const std::function<uint8_t (unsigned, uint8_t)>&, const std::function<void (unsigned, uint8_t)>&);
+  void loadMemory(Memory&, const Board::Memory&, bool = false);
+  template<typename T> void loadMaps(const std::vector<Board::Map>&, T&);
+  void loadMaps(const std::vector<Board::Map>&, const std::function<uint8_t (unsigned, uint8_t)>&, const std::function<void (unsigned, uint8_t)>&);
 
-  void saveMemory(Memory&, std::string);
+  //what save() writes out, noted as each memory is loaded
+  struct Save {
+    std::string name;
+    uint8_t* data;
+    unsigned size;
+  };
+  std::vector<Save> saves;
 
-  std::string board;
+  Board board;
   std::string forceRegion;
 
   bool (*openFileCallback)(void*, std::string, std::vector<uint8_t>&);

@@ -161,18 +161,28 @@ static const uint8_t hitachidspStaticDataROM[3072] = {
 };
 
 static Game game;
-static Game slotGameBoy;
 static Game slotBSMemory;
 static Game slotSufamiTurboA;
 static Game slotSufamiTurboB;
 
 Cartridge cartridge;
 
+//the name of the firmware a coprocessor needs, as the game lists it
+static std::string firmware() {
+  for (const Game::Memory& memory : game.memoryList) {
+    if (memory.identifier.empty()) continue;
+    std::string ident = memory.identifier;
+    std::transform(ident.begin(), ident.end(), ident.begin(), ::tolower);
+    return ident;
+  }
+  return {};
+}
+
 unsigned Cartridge::pathID() const { return information.pathID; }
 std::string Cartridge::region() const { return information.region; }
 std::string Cartridge::headerTitle() const { return game.title; }
 
-std::string Cartridge::loadBoard(std::string node) {
+bool Cartridge::loadBoard(std::string node) {
   if (node.find("SNSP-") == 0) node.replace(0, 5, "SHVC-");
   if (node.find("MAXI-") == 0) node.replace(0, 5, "SHVC-");
   if (node.find("MJSC-") == 0) node.replace(0, 5, "SHVC-");
@@ -181,50 +191,41 @@ std::string Cartridge::loadBoard(std::string node) {
 
   std::stringstream boardsfile;
   if (openStreamCallback(udata_s, "boards.bml", boardsfile)) {
-    return BML::searchBoard(boardsfile.str(), node);
+    return BML::board(boardsfile.str(), node, board);
   }
 
-  return {};
+  return false;
 }
 
 template<typename T>  //T = ReadableMemory, WritableMemory
-unsigned Cartridge::loadMap(std::string map, T& memory) {
-  std::string addr = BML::search(map, {"map", "address"});
-  std::string strsize = BML::search(map, {"map", "size"});
-  std::string strbase = BML::search(map, {"map", "base"});
-  std::string strmask = BML::search(map, {"map", "mask"});
-  unsigned size = strsize.empty() ? 0 : std::stoi(strsize, nullptr, 16);
-  unsigned base = strbase.empty() ? 0 : std::stoi(strbase, nullptr, 16);
-  unsigned mask = strmask.empty() ? 0 : std::stoi(strmask, nullptr, 16);
-  if(size == 0) size = memory.size();
-  if(size == 0) return 0; //does this ever actually occur? - Yes! Sufami Turbo.
-  //ReadableMemory::read and WritableMemory::read are both a plain array index,
-  //so either can take the fast read path. Only WritableMemory::write is plain;
-  //ReadableMemory::write is gated on Memory::GlobalWriteEnable, so ROM keeps the
-  //function path for writes and that gate still applies. Any other memory (the
-  //BS Memory, the SuperFX's ROM and RAM as the CPU sees them) decides what a
-  //read returns, so it keeps the function path for reads as well.
-  bool plain = std::is_same<T, ReadableMemory>::value || std::is_same<T, WritableMemory>::value;
-  return bus.map(memfn(&T::read, &memory), memfn(&T::write, &memory), addr, size, base, mask,
-                 plain ? memory.data() : nullptr, memory.size(), std::is_same<T, WritableMemory>::value);
+void Cartridge::loadMaps(const std::vector<Board::Map>& maps, T& memory) {
+  for (const Board::Map& map : maps) {
+    unsigned size = map.size;
+    if(size == 0) size = memory.size();
+    if(size == 0) continue; //does this ever actually occur? - Yes! Sufami Turbo.
+    //ReadableMemory::read and WritableMemory::read are both a plain array index,
+    //so either can take the fast read path. Only WritableMemory::write is plain;
+    //ReadableMemory::write is gated on Memory::GlobalWriteEnable, so ROM keeps the
+    //function path for writes and that gate still applies. Any other memory (the
+    //BS Memory, the SuperFX's ROM and RAM as the CPU sees them) decides what a
+    //read returns, so it keeps the function path for reads as well.
+    bool plain = std::is_same<T, ReadableMemory>::value || std::is_same<T, WritableMemory>::value;
+    bus.map(memfn(&T::read, &memory), memfn(&T::write, &memory), map.banks, map.addresses, size, map.base, map.mask,
+            plain ? memory.data() : nullptr, memory.size(), std::is_same<T, WritableMemory>::value);
+  }
 }
 
-unsigned Cartridge::loadMap(
-  std::string map,
+void Cartridge::loadMaps(
+  const std::vector<Board::Map>& maps,
   const std::function<uint8_t (unsigned, uint8_t)>& reader,
   const std::function<void  (unsigned, uint8_t)>& writer
 ) {
-  std::string addr = BML::search(map, {"map", "address"});
-  std::string strsize = BML::search(map, {"map", "size"});
-  std::string strbase = BML::search(map, {"map", "base"});
-  std::string strmask = BML::search(map, {"map", "mask"});
-  unsigned size = strsize.empty() ? 0 : std::stoi(strsize, nullptr, 16);
-  unsigned base = strbase.empty() ? 0 : std::stoi(strbase, nullptr, 16);
-  unsigned mask = strmask.empty() ? 0 : std::stoi(strmask, nullptr, 16);
-  return bus.map(reader, writer, addr, size, base, mask);
+  for (const Board::Map& map : maps) {
+    bus.map(reader, writer, map.banks, map.addresses, map.size, map.base, map.mask);
+  }
 }
 
-void Cartridge::loadMemory(Memory& mem, std::string node) {
+void Cartridge::loadMemory(Memory& mem, const Board::Memory& node, bool save) {
   Game::Memory memory;
   if(game.memory(memory, node)) {
     mem.allocate(memory.size);
@@ -233,6 +234,7 @@ void Cartridge::loadMemory(Memory& mem, std::string node) {
       return;
 
     const std::string memory_name = memory.name();
+    if (save) saves.push_back({memory_name, mem.data(), mem.size()});
 
     if (memory_name == "program.rom") {
       for (unsigned i = 0; i < memory.size; ++i) {
@@ -261,35 +263,22 @@ void Cartridge::loadMemory(Memory& mem, std::string node) {
 }
 
 //slot(type=BSMemory)
-void Cartridge::loadBSMemory(std::string node) {
+void Cartridge::loadBSMemory(const Board::Slot& slot) {
   has.BSMemorySlot = true;
 
   if(romCallback(udata_rom, ID::BSMemory)) {
     bsmemory.pathID = ID::BSMemory;
 
-    if (!slotBSMemory.document.empty()) {
-      slotBSMemory.load(slotBSMemory.document);
-      if (Game::Memory memory = Game::Memory(BML::searchNode(slotBSMemory.document, {"game", "board", "memory"}))) {
-        bsmemory.ROM = memory.type == "ROM";
-        bsmemory.memory.allocate(memory.size);
-        for (unsigned i = 0; i < memory.size; ++i) {
-          bsmemory.memory.data()[i] = slotBSMemory.prgrom.data()[i];
-        }
+    if (!slotBSMemory.memoryList.empty() && slotBSMemory.memoryList[0]) {
+      const Game::Memory& memory = slotBSMemory.memoryList[0];
+      bsmemory.ROM = memory.type == "ROM";
+      bsmemory.memory.allocate(memory.size);
+      for (unsigned i = 0; i < memory.size; ++i) {
+        bsmemory.memory.data()[i] = slotBSMemory.prgrom.data()[i];
       }
     }
 
-    for (std::string map : BML::searchList(node, "map")) {
-      loadMap(map, bsmemory);
-    }
-  }
-}
-
-void Cartridge::saveMemory(Memory& sram, std::string node) {
-  Game::Memory memory;
-  if (game.memory(memory, node)
-      && !(memory.type == "RAM" && !memory.nonVolatile)
-      && !(memory.type == "RTC" && !memory.nonVolatile)) {
-    writeCallback(udata_wr, memory.name(), sram.data(), sram.size());
+    loadMaps(slot.maps, bsmemory);
   }
 }
 
@@ -360,8 +349,8 @@ std::pair<void*, unsigned> Cartridge::getMemoryRaw(unsigned type) {
 bool Cartridge::load() {
   information = {};
   has = {};
+  saves.clear();
   game = {};
-  slotGameBoy = {};
   slotBSMemory = {};
   slotSufamiTurboA = {};
   slotSufamiTurboB = {};
@@ -372,20 +361,14 @@ bool Cartridge::load() {
   information.region = forceRegion.empty() ? "Auto" : forceRegion;
   forceRegion.clear();
 
-  if(!romCallback(udata_rom, ID::SuperFamicom) || game.document.empty())
+  //a game that was not recognized has no board
+  if(!romCallback(udata_rom, ID::SuperFamicom) || game.board.empty())
     return false;
 
   information.pathID = ID::SuperFamicom;
 
-  game.load(game.document);
-
-  board = BML::searchNode(game.document, {"board"});
-
-  if (board.empty())
-    board = loadBoard(game.board);
-
-  // If it is still empty, the board is not supported
-  if (board.empty())
+  // If there is no such board, it is not supported
+  if (!loadBoard(game.board))
     return false;
 
   if(region() == "Auto") {
@@ -401,36 +384,23 @@ bool Cartridge::load() {
     }
   }
 
-  /* Some boards define memory deeper in the BML document, and in these cases
-     it is loaded elsewhere. Loading it twice will break things, so a shallow
-     search is necessary here.
-  */
-  std::vector<std::string> boardmem = BML::searchListShallow(board, "board", "memory");
-
-  for (std::string& m : boardmem) {
-    std::string type = BML::search(m, {"memory", "type"});
-    std::string content = BML::search(m, {"memory", "content"});
+  for (const Board::Memory& m : board.memory) {
     //memory(type=ROM,content=Program)
-    if (type == "ROM" && (content == "Program" || content == "Expansion")) {
+    if (m.type == "ROM" && (m.content == "Program" || m.content == "Expansion")) {
       loadMemory(rom, m);
-      for (std::string map : BML::searchList(m, "map")) {
-        loadMap(map, rom);
-      }
+      loadMaps(m.maps, rom);
     }
     //ram(type=RAM,content=Save)
-    else if (type == "RAM" && content == "Save") {
+    else if (m.type == "RAM" && m.content == "Save") {
       has.SRAM = true;
-      loadMemory(ram, m);
-      for (std::string map : BML::searchList(m, "map")) {
-        loadMap(map, ram);
-      }
+      loadMemory(ram, m, true);
+      loadMaps(m.maps, ram);
     }
   }
 
-  std::vector<std::string> processors = BML::searchList(board, "processor");
-  for (std::string& p : processors) {
-    std::string arch = BML::search(p, {"processor", "architecture"});
-    std::string id = BML::search(p, {"processor", "identifier"});
+  for (const Board::Processor& p : board.processors) {
+    const std::string& arch = p.architecture;
+    const std::string& id = p.identifier;
 
     //processor(identifier=ICD)
     if (id == "ICD") {
@@ -444,41 +414,26 @@ bool Cartridge::load() {
       }
 
       //Game Boy core loads data through ICD interface
-      for (std::string map : BML::searchList(p, "map")) {
-        loadMap(map, memfn(&ICD::readIO, &icd), memfn(&ICD::writeIO, &icd));
-      }
+      loadMaps(p.maps, memfn(&ICD::readIO, &icd), memfn(&ICD::writeIO, &icd));
     }
     //processor(identifier=MCC)
     else if (id == "MCC") {
       has.MCC = true;
 
-      std::string pmap = BML::searchNode(p, {"processor", "map"});
+      loadMaps(p.maps, memfn(&MCC::read, &mcc), memfn(&MCC::write, &mcc));
+      loadMaps(p.mcu.maps, memfn(&MCC::mcuRead, &mcc), memfn(&MCC::mcuWrite, &mcc));
 
-      if (!pmap.empty()) {
-        loadMap(pmap, memfn(&MCC::read, &mcc), memfn(&MCC::write, &mcc));
+      for (const Board::Memory& m : p.mcu.memory) {
+        if (m.type == "ROM" && m.content == "Program") {
+          loadMemory(mcc.rom, m);
+        }
+        else if (m.type == "RAM" && m.content == "Download") {
+          loadMemory(mcc.psram, m, true);
+        }
       }
 
-      std::string mcu = BML::searchNode(p, {"processor", "mcu"});
-
-      if (!mcu.empty()) {
-        for (std::string map : BML::searchList(mcu, "map")) {
-          loadMap(map, memfn(&MCC::mcuRead, &mcc), memfn(&MCC::mcuWrite, &mcc));
-        }
-
-        for (std::string& m : BML::searchList(mcu, "memory")) {
-          std::string type = BML::search(m, {"memory", "type"});
-          std::string content = BML::search(m, {"memory", "content"});
-          if (type == "ROM" && content == "Program") {
-            loadMemory(mcc.rom, m);
-          }
-          else if (type == "RAM" && content == "Download") {
-            loadMemory(mcc.psram, m);
-          }
-        }
-
-        for (std::string& s : BML::searchList(mcu, "slot")) {
-          loadBSMemory(s);
-        }
+      for (const Board::Slot& s : p.mcu.slots) {
+        loadBSMemory(s);
       }
     }
 
@@ -486,49 +441,24 @@ bool Cartridge::load() {
     if (arch == "W65C816S") {
       has.SA1 = true;
 
-      std::string pmap = BML::searchNode(p, {"processor", "map"});
+      loadMaps(p.maps, memfn(&SA1::readIOCPU, &sa1), memfn(&SA1::writeIOCPU, &sa1));
+      loadMaps(p.mcu.maps, memfn(&SA1::ROM::readCPU, &sa1.rom), memfn(&SA1::ROM::writeCPU, &sa1.rom));
 
-      if (!pmap.empty()) {
-        loadMap(pmap, memfn(&SA1::readIOCPU, &sa1), memfn(&SA1::writeIOCPU, &sa1));
-      }
-
-      std::string mcu = BML::searchNode(p, {"processor", "mcu"});
-
-      if (!mcu.empty()) {
-        for (std::string map : BML::searchList(mcu, "map")) {
-          loadMap(map, memfn(&SA1::ROM::readCPU, &sa1.rom), memfn(&SA1::ROM::writeCPU, &sa1.rom));
-        }
-
-        for (std::string& m : BML::searchList(mcu, "memory")) {
-          if (BML::search(m, {"memory", "type"}) == "ROM" &&
-              BML::search(m, {"memory", "content"}) == "Program") {
-            loadMemory(sa1.rom, m);
-          }
-        }
-
-        std::string slot = BML::searchNode(mcu, {"slot"});
-
-        if (!slot.empty() && BML::search(slot, {"type"}) == "BSMemory") {
-          loadBSMemory(slot);
+      for (const Board::Memory& m : p.mcu.memory) {
+        if (m.type == "ROM" && m.content == "Program") {
+          loadMemory(sa1.rom, m);
         }
       }
 
-      for (std::string& m : BML::searchList(p, "memory")) {
-        if (BML::search(m, {"memory", "type"}) == "RAM") {
-          std::string content = BML::search(m, {"memory", "content"});
-          if (content == "Save") {
-            has.SRAM = true;
-            loadMemory(sa1.bwram, m);
-            for (std::string map : BML::searchList(m, "map")) {
-              loadMap(map, memfn(&SA1::BWRAM::readCPU, &sa1.bwram), memfn(&SA1::BWRAM::writeCPU, &sa1.bwram));
-            }
-          }
-          else if (content == "Internal") {
-            loadMemory(sa1.iram, m);
-            for (std::string map : BML::searchList(m, "map")) {
-              loadMap(map, memfn(&SA1::IRAM::readCPU, &sa1.iram), memfn(&SA1::IRAM::writeCPU, &sa1.iram));
-            }
-          }
+      for (const Board::Memory& m : p.memory) {
+        if (m.type == "RAM" && m.content == "Save") {
+          has.SRAM = true;
+          loadMemory(sa1.bwram, m, true);
+          loadMaps(m.maps, memfn(&SA1::BWRAM::readCPU, &sa1.bwram), memfn(&SA1::BWRAM::writeCPU, &sa1.bwram));
+        }
+        else if (m.type == "RAM" && m.content == "Internal") {
+          loadMemory(sa1.iram, m, true);
+          loadMaps(m.maps, memfn(&SA1::IRAM::readCPU, &sa1.iram), memfn(&SA1::IRAM::writeCPU, &sa1.iram));
         }
       }
     }
@@ -537,50 +467,37 @@ bool Cartridge::load() {
       has.Event = true;
       event.board = Event::Board::Unknown;
 
-      std::string pident = BML::search(
-        BML::searchNode(p, {"processor", "identifier"}), {"identifier"}
-      );
-
-      if (pident == "Campus Challenge '92") {
+      if (id == "Campus Challenge '92") {
         event.board = Event::Board::CampusChallenge92;
       }
-      else if (pident == "PowerFest '94") {
+      else if (id == "PowerFest '94") {
         event.board = Event::Board::PowerFest94;
       }
 
-      std::string pmap = BML::searchNode(p, {"processor", "map"});
-      if (!pmap.empty()) {
-        loadMap(pmap, memfn(&Event::read, &event), memfn(&Event::write, &event));
-      }
+      loadMaps(p.maps, memfn(&Event::read, &event), memfn(&Event::write, &event));
+      loadMaps(p.mcu.maps, memfn(&Event::mcuRead, &event), memfn(&Event::mcuWrite, &event));
 
-      std::string mcu = BML::searchNode(p, {"processor", "mcu"});
-      if (!mcu.empty()) {
-        for (std::string map : BML::searchList(mcu, "map")) {
-          loadMap(map, memfn(&Event::mcuRead, &event), memfn(&Event::mcuWrite, &event));
-        }
+      unsigned evt_offset = 0;
+      for (const Board::Memory& m : p.mcu.memory) {
+        if (m.type == "ROM") {
+          unsigned evt_index = 4; // Out of bounds
 
-        unsigned evt_offset = 0;
-        for (std::string& m : BML::searchList(mcu, "memory")) {
-          if (BML::search(m, {"memory", "type"}) == "ROM") {
-            unsigned evt_index = 4; // Out of bounds
+          if (m.content == "Program")
+            evt_index = 0;
+          else if (m.content == "Level-1")
+            evt_index = 1;
+          else if (m.content == "Level-2")
+            evt_index = 2;
+          else if (m.content == "Level-3")
+            evt_index = 3;
 
-            if (BML::search(m, {"memory", "content"}) == "Program")
-              evt_index = 0;
-            else if (BML::search(m, {"memory", "content"}) == "Level-1")
-              evt_index = 1;
-            else if (BML::search(m, {"memory", "content"}) == "Level-2")
-              evt_index = 2;
-            else if (BML::search(m, {"memory", "content"}) == "Level-3")
-              evt_index = 3;
+          if (evt_index > 3) continue; // Don't go out of bounds
 
-            if (evt_index > 3) continue; // Don't go out of bounds
-
-            Game::Memory memory;
-            if (game.memory(memory, m)) {
-              event.rom[evt_index].allocate(memory.size);
-              std::memcpy(event.rom[evt_index].data(), &game.prgrom[evt_offset], memory.size);
-              evt_offset += memory.size;
-            }
+          Game::Memory memory;
+          if (game.memory(memory, m)) {
+            event.rom[evt_index].allocate(memory.size);
+            std::memcpy(event.rom[evt_index].data(), &game.prgrom[evt_offset], memory.size);
+            evt_offset += memory.size;
           }
         }
       }
@@ -595,27 +512,17 @@ bool Cartridge::load() {
         superfx.Frequency = system.cpuFrequency();  //MARIO CHIP 1
       }
 
-      std::string pmap = BML::searchNode(p, {"processor", "map"});
+      loadMaps(p.maps, memfn(&SuperFX::readIO, &superfx), memfn(&SuperFX::writeIO, &superfx));
 
-      if (!pmap.empty()) {
-        loadMap(pmap, memfn(&SuperFX::readIO, &superfx), memfn(&SuperFX::writeIO, &superfx));
-      }
-
-      for (std::string& m : BML::searchList(p, "memory")) {
-        std::string type = BML::search(m, {"memory", "type"});
-        std::string content = BML::search(m, {"memory", "content"});
-        if (type == "ROM" && content == "Program") {
+      for (const Board::Memory& m : p.memory) {
+        if (m.type == "ROM" && m.content == "Program") {
           loadMemory(superfx.rom, m);
-          for (std::string& c : BML::searchList(m, "map")) {
-            loadMap(c, superfx.cpurom);
-          }
+          loadMaps(m.maps, superfx.cpurom);
         }
-        else if (type == "RAM" && content == "Save") {
+        else if (m.type == "RAM" && m.content == "Save") {
           has.SRAM = true;
-          loadMemory(superfx.ram, m);
-          for (std::string& c : BML::searchList(m, "map")) {
-            loadMap(c, superfx.cpuram);
-          }
+          loadMemory(superfx.ram, m, true);
+          loadMaps(m.maps, superfx.cpuram);
         }
       }
     }
@@ -633,19 +540,12 @@ bool Cartridge::load() {
         armdsp.Frequency = 21440000;
       }
 
-      std::string pmap = BML::searchNode(p, {"processor", "map"});
+      loadMaps(p.maps, memfn(&ArmDSP::read, &armdsp), memfn(&ArmDSP::write, &armdsp));
 
-      if (!pmap.empty()) {
-        loadMap(pmap, memfn(&ArmDSP::read, &armdsp), memfn(&ArmDSP::write, &armdsp));
-      }
-
-      for (std::string& m : BML::searchList(p, "memory")) {
-        std::string type = BML::search(m, {"memory", "type"});
-        std::string content = BML::search(m, {"memory", "content"});
-
-        if (type == "ROM") {
+      for (const Board::Memory& m : p.memory) {
+        if (m.type == "ROM") {
           std::vector<uint8_t> firmfile;
-          if (content == "Program" ) {
+          if (m.content == "Program" ) {
             Game::Memory file;
             if(game.memory(file, m)) {
               if (openFileCallback(udata_v, file.name(), firmfile)) {
@@ -655,7 +555,7 @@ bool Cartridge::load() {
               }
             }
           }
-          else if (content == "Data") {
+          else if (m.content == "Data") {
             Game::Memory file;
             if(game.memory(file, m)) {
               if (openFileCallback(udata_v, file.name(), firmfile)) {
@@ -666,7 +566,7 @@ bool Cartridge::load() {
             }
           }
         }
-        else if (type == "RAM" && content == "Data") {
+        else if (m.type == "RAM" && m.content == "Data") {
           has.SRAM = true;
           Game::Memory file;
           if(game.memory(file, m)) {
@@ -675,6 +575,9 @@ bool Cartridge::load() {
               for (unsigned i = 0; i < (16 * 1024); ++i) {
                 armdsp.programRAM[i] = sramfile[i];
               }
+            }
+            if (file.nonVolatile && m.architecture == "ARM6") {
+              saves.push_back({"save.ram", armdsp.programRAM, 16 * 1024});
             }
           }
         }
@@ -693,49 +596,39 @@ bool Cartridge::load() {
       hitachidsp.Roms = game.board.find("2DC") != std::string::npos ? 2 : 1; //1 or 2
       hitachidsp.Mapping = 0; //0 or 1
 
-      std::vector<std::string> memlist = BML::searchList(p, "memory");
-
-      for (std::string& m : memlist) {
-        std::string type = BML::search(m, {"memory", "type"});
-        std::string content = BML::search(m, {"memory", "content"});
-        if (type == "ROM" && content == "Program") {
+      for (const Board::Memory& m : p.memory) {
+        if (m.type == "ROM" && m.content == "Program") {
           loadMemory(hitachidsp.rom, m);
-          for (std::string map : BML::searchList(m, "map")) {
-            loadMap(map, memfn(&HitachiDSP::readROM, &hitachidsp), memfn(&HitachiDSP::writeROM, &hitachidsp));
-          }
+          loadMaps(m.maps, memfn(&HitachiDSP::readROM, &hitachidsp), memfn(&HitachiDSP::writeROM, &hitachidsp));
         }
-        else if (type == "RAM" && content == "Save") {
+        else if (m.type == "RAM" && m.content == "Save") {
           has.SRAM = true;
           loadMemory(hitachidsp.ram, m);
-          for (std::string map : BML::searchList(m, "map")) {
-            loadMap(map, memfn(&HitachiDSP::readRAM, &hitachidsp), memfn(&HitachiDSP::writeRAM, &hitachidsp));
+          saves.push_back({"save.ram", hitachidsp.ram.data(), hitachidsp.ram.size()});
+          loadMaps(m.maps, memfn(&HitachiDSP::readRAM, &hitachidsp), memfn(&HitachiDSP::writeRAM, &hitachidsp));
+        }
+        else if (m.type == "RAM" && m.content == "Data" && m.architecture == "HG51BS169") {
+          Game::Memory file;
+          if (game.memory(file, m) && file.nonVolatile) {
+            saves.push_back({"save.ram", hitachidsp.dataRAM, 3 * 1024});
           }
         }
       }
 
       if(configuration.coprocessor.preferHLE) {
         has.Cx4 = true;
-        std::string pmap = BML::searchNode(p, {"processor", "map"});
+        loadMaps(p.maps, memfn(&Cx4::read, &cx4), memfn(&Cx4::write, &cx4));
 
-        if (!pmap.empty()) {
-          loadMap(pmap, memfn(&Cx4::read, &cx4), memfn(&Cx4::write, &cx4));
-        }
-
-        for (std::string& m : memlist) {
-          if (BML::search(m, {"memory", "type"}) == "RAM" &&
-              BML::search(m, {"memory", "content"}) == "Data") {
-            for (std::string map : BML::searchList(m, "map")) {
-              loadMap(map, memfn(&Cx4::read, &cx4), memfn(&Cx4::write, &cx4));
-            }
+        for (const Board::Memory& m : p.memory) {
+          if (m.type == "RAM" && m.content == "Data") {
+            loadMaps(m.maps, memfn(&Cx4::read, &cx4), memfn(&Cx4::write, &cx4));
           }
         }
       }
       else {
-        for (std::string& m : memlist) {
-          if (BML::search(m, {"memory", "content"}) == "Data") {
-            std::string type = BML::search(m, {"memory", "type"});
-
-            if (type == "ROM") {
+        for (const Board::Memory& m : p.memory) {
+          if (m.content == "Data") {
+            if (m.type == "ROM") {
               Game::Memory file;
               if(game.memory(file, m)) {
                 for (int n = 0; n < 1024; ++n) {
@@ -745,21 +638,14 @@ bool Cartridge::load() {
                 }
               }
             }
-            else if (type == "RAM") {
-              for (std::string map : BML::searchList(m, "map")) {
-                loadMap(map, memfn(&HitachiDSP::readDRAM, &hitachidsp), memfn(&HitachiDSP::writeDRAM, &hitachidsp));
-              }
+            else if (m.type == "RAM") {
+              loadMaps(m.maps, memfn(&HitachiDSP::readDRAM, &hitachidsp), memfn(&HitachiDSP::writeDRAM, &hitachidsp));
             }
           }
         }
 
         has.HitachiDSP = true;
-
-        std::string pmap = BML::searchNode(p, {"processor", "map"});
-
-        if (!pmap.empty()) {
-          loadMap(pmap, memfn(&HitachiDSP::readIO, &hitachidsp), memfn(&HitachiDSP::writeIO, &hitachidsp));
-        }
+        loadMaps(p.maps, memfn(&HitachiDSP::readIO, &hitachidsp), memfn(&HitachiDSP::writeIO, &hitachidsp));
       }
     }
     //processor(architecture=uPD7725)
@@ -774,10 +660,7 @@ bool Cartridge::load() {
         necdsp.Frequency = 7600000;
       }
 
-      std::vector<std::string> identifiers = BML::searchList(game.document, "identifier");
-      std::string ident = identifiers[0].erase(0, identifiers[0].find_first_of(' ') + 1);
-      ident.pop_back();
-      std::transform(ident.begin(), ident.end(), ident.begin(), ::tolower);
+      const std::string ident = firmware();
 
       bool failed = false;
 
@@ -804,28 +687,21 @@ bool Cartridge::load() {
       }
 
       int foundDSP = 0;
-      std::string pmap = BML::searchNode(p, {"processor", "map"});
 
       if (failed || configuration.coprocessor.preferHLE) {
         if (ident == "dsp1" || ident == "dsp1b") {
           has.DSP1 = true;
-          if (!pmap.empty()) {
-            loadMap(pmap, memfn(&DSP1::read, &dsp1), memfn(&DSP1::write, &dsp1));
-          }
+          loadMaps(p.maps, memfn(&DSP1::read, &dsp1), memfn(&DSP1::write, &dsp1));
           foundDSP = 1;
         }
         else if (ident == "dsp2") {
           has.DSP2 = true;
-          if (!pmap.empty()) {
-            loadMap(pmap, memfn(&DSP2::read, &dsp2), memfn(&DSP2::write, &dsp2));
-          }
+          loadMaps(p.maps, memfn(&DSP2::read, &dsp2), memfn(&DSP2::write, &dsp2));
           foundDSP = 1;
         }
         else if (ident == "dsp4") {
           has.DSP4 = true;
-          if (!pmap.empty()) {
-            loadMap(pmap, memfn(&DSP4::read, &dsp4), memfn(&DSP4::write, &dsp4));
-          }
+          loadMaps(p.maps, memfn(&DSP4::read, &dsp4), memfn(&DSP4::write, &dsp4));
           foundDSP = 1;
         }
       }
@@ -833,10 +709,7 @@ bool Cartridge::load() {
       if (!foundDSP) {
         has.NECDSP = true;
         necdsp.revision = NECDSP::Revision::uPD7725;
-
-        if (!pmap.empty()) {
-          loadMap(pmap, memfn(&NECDSP::read, &necdsp), memfn(&NECDSP::write, &necdsp));
-        }
+        loadMaps(p.maps, memfn(&NECDSP::read, &necdsp), memfn(&NECDSP::write, &necdsp));
       }
     }
    //processor(architecture=uPD96050)
@@ -851,10 +724,7 @@ bool Cartridge::load() {
         necdsp.Frequency = 11000000;
       }
 
-      std::vector<std::string> identifiers = BML::searchList(game.document, "identifier");
-      std::string ident = identifiers[0].erase(0, identifiers[0].find_first_of(' ') + 1);
-      ident.pop_back();
-      std::transform(ident.begin(), ident.end(), ident.begin(), ::tolower);
+      const std::string ident = firmware();
 
       bool failed = false;
 
@@ -883,32 +753,23 @@ bool Cartridge::load() {
       if(failed || configuration.coprocessor.preferHLE) {
         if (ident == "st010") {
           has.ST0010 = true;
-          for (std::string& m : BML::searchList(p, "memory")) {
-            if (BML::search(m, {"memory", "type"}) == "RAM" &&
-                BML::search(m, {"memory", "content"}) == "Data") {
-              std::string mem = BML::searchNode(m, {"memory", "map"});
-              loadMap(mem, memfn(&ST0010::read, &st0010), memfn(&ST0010::write, &st0010));
+          for (const Board::Memory& m : p.memory) {
+            if (m.type == "RAM" && m.content == "Data") {
+              loadMaps(m.maps, memfn(&ST0010::read, &st0010), memfn(&ST0010::write, &st0010));
             }
           }
         }
       }
       else {
-        for (std::string& m : BML::searchList(p, "memory")) {
-          if (BML::search(m, {"memory", "type"}) == "RAM" &&
-              BML::search(m, {"memory", "content"}) == "Data") {
-            for (std::string map : BML::searchList(m, "map")) {
-              loadMap(map, memfn(&NECDSP::readRAM, &necdsp), memfn(&NECDSP::writeRAM, &necdsp));
-            }
+        for (const Board::Memory& m : p.memory) {
+          if (m.type == "RAM" && m.content == "Data") {
+            loadMaps(m.maps, memfn(&NECDSP::readRAM, &necdsp), memfn(&NECDSP::writeRAM, &necdsp));
           }
         }
 
         has.NECDSP = true;
         necdsp.revision = NECDSP::Revision::uPD96050;
-        std::string pmap = BML::searchNode(p, {"processor", "map"});
-
-        if (!pmap.empty()) {
-          loadMap(pmap, memfn(&NECDSP::read, &necdsp), memfn(&NECDSP::write, &necdsp));
-        }
+        loadMaps(p.maps, memfn(&NECDSP::read, &necdsp), memfn(&NECDSP::write, &necdsp));
       }
     }
 
@@ -916,40 +777,23 @@ bool Cartridge::load() {
     if (id == "SPC7110") {
       has.SPC7110 = true;
 
-      for (std::string& m : BML::searchListShallow(p, "processor", "map")) {
-        loadMap(m, memfn(&SPC7110::read, &spc7110), memfn(&SPC7110::write, &spc7110));
-      }
+      loadMaps(p.maps, memfn(&SPC7110::read, &spc7110), memfn(&SPC7110::write, &spc7110));
+      loadMaps(p.mcu.maps, memfn(&SPC7110::mcuromRead, &spc7110), memfn(&SPC7110::mcuromWrite, &spc7110));
 
-      std::string mcu = BML::searchNode(p, {"processor", "mcu"});
-
-      if (!mcu.empty()) {
-        for (std::string& m : BML::searchList(mcu, "map")) {
-          loadMap(m, memfn(&SPC7110::mcuromRead, &spc7110), memfn(&SPC7110::mcuromWrite, &spc7110));
+      for (const Board::Memory& m : p.mcu.memory) {
+        if (m.type == "ROM" && m.content == "Program") {
+          loadMemory(spc7110.prom, m);
         }
-
-        for (std::string& m : BML::searchList(mcu, "memory")) {
-          if (BML::search(m, {"memory", "type"}) == "ROM") {
-            std::string content = BML::search(m, {"memory", "content"});
-            if (content == "Program") {
-              loadMemory(spc7110.prom, m);
-            }
-            else if (content == "Data") {
-              loadMemory(spc7110.drom, m);
-            }
-          }
+        else if (m.type == "ROM" && m.content == "Data") {
+          loadMemory(spc7110.drom, m);
         }
       }
 
-      std::string sram = BML::searchNode(p, {"processor", "memory"});
-
-      if (!sram.empty()) {
-        if (BML::search(sram, {"memory", "type"}) == "RAM" &&
-            BML::search(sram, {"memory", "content"}) == "Save") {
+      for (const Board::Memory& m : p.memory) {
+        if (m.type == "RAM" && m.content == "Save") {
           has.SRAM = true;
-          loadMemory(spc7110.ram, sram);
-          for (std::string& m : BML::searchList(sram, "map")) {
-            loadMap(m, memfn(&SPC7110::mcuramRead, &spc7110), memfn(&SPC7110::mcuramWrite, &spc7110));
-          }
+          loadMemory(spc7110.ram, m, true);
+          loadMaps(m.maps, memfn(&SPC7110::mcuramRead, &spc7110), memfn(&SPC7110::mcuramWrite, &spc7110));
         }
       }
     }
@@ -957,24 +801,12 @@ bool Cartridge::load() {
     else if (id == "SDD1") {
       has.SDD1 = true;
 
-      std::string pmap = BML::searchNode(p, {"processor", "map"});
+      loadMaps(p.maps, memfn(&SDD1::ioRead, &sdd1), memfn(&SDD1::ioWrite, &sdd1));
+      loadMaps(p.mcu.maps, memfn(&SDD1::mcuRead, &sdd1), memfn(&SDD1::mcuWrite, &sdd1));
 
-      if (!pmap.empty()) {
-        loadMap(pmap, memfn(&SDD1::ioRead, &sdd1), memfn(&SDD1::ioWrite, &sdd1));
-      }
-
-      std::string mcu = BML::searchNode(p, {"processor", "mcu"});
-
-      if (!mcu.empty()) {
-        for (std::string map : BML::searchList(mcu, "map")) {
-          loadMap(map, memfn(&SDD1::mcuRead, &sdd1), memfn(&SDD1::mcuWrite, &sdd1));
-        }
-
-        for (std::string& m : BML::searchList(mcu, "memory")) {
-          if (BML::search(m, {"memory", "type"}) == "ROM" &&
-              BML::search(m, {"memory", "content"}) == "Program") {
-            loadMemory(sdd1.rom, m);
-          }
+      for (const Board::Memory& m : p.mcu.memory) {
+        if (m.type == "ROM" && m.content == "Program") {
+          loadMemory(sdd1.rom, m);
         }
       }
     }
@@ -982,125 +814,90 @@ bool Cartridge::load() {
     else if (id == "OBC1") {
       has.OBC1 = true;
 
-      for (std::string map : BML::searchList(p, "map")) {
-        loadMap(map, memfn(&OBC1::read, &obc1), memfn(&OBC1::write, &obc1));
-      }
+      loadMaps(p.maps, memfn(&OBC1::read, &obc1), memfn(&OBC1::write, &obc1));
 
-      for (std::string m : BML::searchList(p, "memory")) {
-        if (BML::search(m, {"memory", "type"}) == "RAM" &&
-            BML::search(m, {"memory", "content"}) == "Save") {
+      for (const Board::Memory& m : p.memory) {
+        if (m.type == "RAM" && m.content == "Save") {
           has.SRAM = true;
-          loadMemory(obc1.ram, m);
+          loadMemory(obc1.ram, m, true);
         }
       }
     }
   }
 
-  std::vector<std::string> slots = BML::searchList(board, "slot");
-  for (size_t i = 0; i < slots.size(); ++i) {
-    std::string id = BML::search(slots[i], {"slot", "type"});
-    if (id == "BSMemory") {
-      loadBSMemory(slots[i]);
+  for (size_t i = 0; i < board.slots.size(); ++i) {
+    const Board::Slot& slot = board.slots[i];
+    if (slot.type == "BSMemory") {
+      loadBSMemory(slot);
     }
-    else if (id == "SufamiTurbo") {
+    else if (slot.type == "SufamiTurbo") {
       //slot(type=SufamiTurbo)[0]
       if (i == 0 && romCallback(udata_rom, ID::SufamiTurboA)) {
         sufamiturboA.pathID = ID::SufamiTurboA;
-        if (!slotSufamiTurboA.document.empty()) {
-          slotSufamiTurboA.load(slotSufamiTurboA.document);
-          for (std::string& m : BML::searchList(slotSufamiTurboA.document, "memory")) {
-            std::string type = BML::search(m, {"memory", "type"});
-            std::string content = BML::search(m, {"memory", "content"});
-            if (type == "ROM" && content == "Program") {
-              if(Game::Memory memory = Game::Memory(m)) {
-                sufamiturboA.rom.allocate(memory.size);
-                for (unsigned n = 0; n < memory.size; ++n) {
-                  sufamiturboA.rom.data()[n] = slotSufamiTurboA.prgrom.data()[n];
-                }
-              }
+        for (const Game::Memory& memory : slotSufamiTurboA.memoryList) {
+          if (memory.type == "ROM" && memory.content == "Program") {
+            sufamiturboA.rom.allocate(memory.size);
+            for (unsigned n = 0; n < memory.size; ++n) {
+              sufamiturboA.rom.data()[n] = slotSufamiTurboA.prgrom.data()[n];
             }
-            else if (type == "RAM" && content == "Save") {
-              if(Game::Memory memory = Game::Memory(m)) {
-                sufamiturboA.ram.allocate(memory.size);
-                std::vector<uint8_t> sramfile;
-                if (openFileCallback(udata_v, "sufamiA.ram", sramfile)) {
-                  for (unsigned n = 0; n < memory.size; ++n) {
-                    sufamiturboA.ram.data()[n] = sramfile[n];
-                  }
-                }
+          }
+          else if (memory.type == "RAM" && memory.content == "Save") {
+            sufamiturboA.ram.allocate(memory.size);
+            std::vector<uint8_t> sramfile;
+            if (openFileCallback(udata_v, "sufamiA.ram", sramfile)) {
+              for (unsigned n = 0; n < memory.size; ++n) {
+                sufamiturboA.ram.data()[n] = sramfile[n];
               }
             }
           }
         }
-        loadMap(BML::searchNode(slots[i], {"slot", "rom", "map"}), sufamiturboA.rom);
-        loadMap(BML::searchNode(slots[i], {"slot", "ram", "map"}), sufamiturboA.ram);
+        loadMaps(slot.rom, sufamiturboA.rom);
+        loadMaps(slot.ram, sufamiturboA.ram);
       }
       //slot(type=SufamiTurbo)[1]
       else if (i == 1 && romCallback(udata_rom, ID::SufamiTurboB)) {
         sufamiturboB.pathID = ID::SufamiTurboB;
-        if (!slotSufamiTurboB.document.empty()) {
-          slotSufamiTurboB.load(slotSufamiTurboB.document);
-          for (std::string& m : BML::searchList(slotSufamiTurboB.document, "memory")) {
-            std::string type = BML::search(m, {"memory", "type"});
-            std::string content = BML::search(m, {"memory", "content"});
-            if (type == "ROM" && content == "Program") {
-              if(Game::Memory memory = Game::Memory(m)) {
-                sufamiturboB.rom.allocate(memory.size);
-                for (unsigned n = 0; n < memory.size; ++n) {
-                  sufamiturboB.rom.data()[n] = slotSufamiTurboB.prgrom.data()[n];
-                }
-              }
+        for (const Game::Memory& memory : slotSufamiTurboB.memoryList) {
+          if (memory.type == "ROM" && memory.content == "Program") {
+            sufamiturboB.rom.allocate(memory.size);
+            for (unsigned n = 0; n < memory.size; ++n) {
+              sufamiturboB.rom.data()[n] = slotSufamiTurboB.prgrom.data()[n];
             }
-            else if (type == "RAM" && content == "Save") {
-              if(Game::Memory memory = Game::Memory(m)) {
-                sufamiturboB.ram.allocate(memory.size);
-                std::vector<uint8_t> sramfile;
-                if (openFileCallback(udata_v, "sufamiB.ram", sramfile)) {
-                  for (unsigned n = 0; n < memory.size; ++n) {
-                    sufamiturboB.ram.data()[n] = sramfile[n];
-                  }
-                }
+          }
+          else if (memory.type == "RAM" && memory.content == "Save") {
+            sufamiturboB.ram.allocate(memory.size);
+            std::vector<uint8_t> sramfile;
+            if (openFileCallback(udata_v, "sufamiB.ram", sramfile)) {
+              for (unsigned n = 0; n < memory.size; ++n) {
+                sufamiturboB.ram.data()[n] = sramfile[n];
               }
             }
           }
         }
-        loadMap(BML::searchNode(slots[i], {"slot", "rom", "map"}), sufamiturboB.rom);
-        loadMap(BML::searchNode(slots[i], {"slot", "ram", "map"}), sufamiturboB.ram);
+        loadMaps(slot.rom, sufamiturboB.rom);
+        loadMaps(slot.ram, sufamiturboB.ram);
       }
     }
   }
 
-  //dip
-  if (BML::exists(board, {"board", "processor", "dip"})) {
-    has.DIP = true;
-    //dip.value = 0x00;
-    /* There are no instances where detailed information about DIP switches is
-     * relevant or available in regards to the SFC/SNES. The code block below
-     * is preserved in case this ever changes (if NSS is supported).
-    */
-    /*std::string board_dip = BML::searchNode(board, {"dip"});
-    if (!board_dip.empty()) {
-      for (std::string map : BML::searchList(board_dip, "map")) {
-        loadMap(map, memfn(&DIP::read, &dip), memfn(&DIP::write, &dip));
-      }
-    }*/
-  }
+  /* There are no instances where detailed information about DIP switches is
+   * relevant or available in regards to the SFC/SNES. If this ever changes
+   * (if NSS is supported), their map would be loaded here.
+  */
+  has.DIP = board.dip;
 
-  std::vector<std::string> rtclist = BML::searchList(board, "rtc");
-  for (std::string& rtc : rtclist) {
-    std::string manufacturer = BML::search(rtc, {"rtc", "manufacturer"});
+  for (const Board::RTC& rtc : board.rtc) {
     //rtc(manufacturer=Epson)
-    if (manufacturer == "Epson") {
+    if (rtc.manufacturer == "Epson") {
       has.EpsonRTC = true;
 
       epsonrtc.initialize();
 
-      std::string map = BML::searchNode(rtc, {"rtc", "map"});
-      loadMap(map, memfn(&EpsonRTC::read, &epsonrtc), memfn(&EpsonRTC::write, &epsonrtc));
+      loadMaps(rtc.maps, memfn(&EpsonRTC::read, &epsonrtc), memfn(&EpsonRTC::write, &epsonrtc));
 
       Game::Memory file;
 
-      if(game.memory(file, BML::searchNode(rtc, {"rtc", "memory"}))) {
+      if(!rtc.memory.empty() && game.memory(file, rtc.memory[0])) {
         std::vector<uint8_t> rtcfile;
         if (openFileCallback(udata_v, "time.rtc", rtcfile)) {
           uint8_t data[16] = {0};
@@ -1110,17 +907,16 @@ bool Cartridge::load() {
       }
     }
     //rtc(manufacturer=Sharp)
-    else if (manufacturer == "Sharp") {
+    else if (rtc.manufacturer == "Sharp") {
       has.SharpRTC = true;
 
       sharprtc.initialize();
 
-      std::string map = BML::searchNode(rtc, {"rtc", "map"});
-      loadMap(map, memfn(&SharpRTC::read, &sharprtc), memfn(&SharpRTC::write, &sharprtc));
+      loadMaps(rtc.maps, memfn(&SharpRTC::read, &sharprtc), memfn(&SharpRTC::write, &sharprtc));
 
       Game::Memory file;
 
-      if(game.memory(file, BML::searchNode(rtc, {"rtc", "memory"}))) {
+      if(!rtc.memory.empty() && game.memory(file, rtc.memory[0])) {
         std::vector<uint8_t> rtcfile;
         if (openFileCallback(udata_v, "time.rtc", rtcfile)) {
           uint8_t data[16] = {0};
@@ -1135,7 +931,7 @@ bool Cartridge::load() {
   if (openFileCallback(udata_v, "msu1/data.rom", msu1file)) {
     msu1file.clear();
     has.MSU1 = true;
-    bus.map(memfn(&MSU1::readIO, &msu1), memfn(&MSU1::writeIO, &msu1), "00-3f,80-bf:2000-2007");
+    bus.map(memfn(&MSU1::readIO, &msu1), memfn(&MSU1::writeIO, &msu1), {{0x00, 0x3f}, {0x80, 0xbf}}, {{0x2000, 0x2007}});
   }
 
   //Game Boy
@@ -1205,127 +1001,26 @@ bool Cartridge::load() {
 }
 
 void Cartridge::save() {
-  std::vector<std::string> boardmem = BML::searchListShallow(board, "board", "memory");
-  for (std::string& m : boardmem) {
-    if (BML::search(m, {"memory", "type"}) == "RAM" &&
-        BML::search(m, {"memory", "content"}) == "Save") {
-      saveMemory(ram, m);
-    }
+  for (const Save& s : saves) {
+    writeCallback(udata_wr, s.name, s.data, s.size);
   }
 
-  std::vector<std::string> processors = BML::searchList(board, "processor");
-  for (std::string& p : processors) {
-    std::string arch = BML::search(p, {"processor", "architecture"});
-    std::string id = BML::search(p, {"processor", "identifier"});
-
-    //processor(identifier=MCC)
-    if (id == "MCC") {
-      std::string mcu = BML::searchNode(p, {"processor", "mcu"});
-      if (!mcu.empty()) {
-        std::vector<std::string> mcumem = BML::searchList(mcu, "memory");
-        for (std::string& m : mcumem) {
-          if (BML::search(m, {"memory", "type"}) == "RAM" &&
-              BML::search(m, {"memory", "content"}) == "Download") {
-            saveMemory(mcc.psram, m);
-          }
-        }
-      }
-    }
-    //processor(identifier=SPC7110)
-    else if (id == "SPC7110") {
-      std::string sram = BML::searchNode(p, {"processor", "memory"});
-      if (!sram.empty()) {
-        if (BML::search(sram, {"memory", "type"}) == "RAM" &&
-            BML::search(sram, {"memory", "content"}) == "Save") {
-          saveMemory(spc7110.ram, sram);
-        }
-      }
-    }
-    //processor(identifier=OBC1)
-    else if (id == "OBC1") {
-      for (std::string& m : BML::searchList(p, "memory")) {
-        if (BML::search(m, {"memory", "type"}) == "RAM" &&
-            BML::search(m, {"memory", "content"}) == "Save") {
-          saveMemory(obc1.ram, m);
-        }
-      }
+  for (const Board::RTC& rtc : board.rtc) {
+    Game::Memory file;
+    if (rtc.memory.empty() || !game.memory(file, rtc.memory[0]) || !file.nonVolatile) {
+      continue;
     }
 
-    //processor(architecture=W65C816S)
-    if (arch == "W65C816S") {
-      for (std::string& m : BML::searchList(p, "memory")) {
-        if (BML::search(m, {"memory", "type"}) == "RAM") {
-          std::string content = BML::search(m, {"memory", "content"});
-          if (content == "Save")
-            saveMemory(sa1.bwram, m);
-          else if (content == "Internal")
-            saveMemory(sa1.iram, m);
-        }
-      }
-    }
-    //processor(architecture=GSU)
-    else if (arch == "GSU") {
-      for (std::string& m : BML::searchList(p, "memory")) {
-        if (BML::search(m, {"memory", "type"}) == "RAM" &&
-            BML::search(m, {"memory", "content"}) == "Save") {
-          saveMemory(superfx.ram, m);
-        }
-      }
-    }
-    //processor(architecture=ARM6)
-    else if (arch == "ARM6") {
-      for (std::string& m : BML::searchList(p, "memory")) {
-        if (BML::search(m, {"memory", "type"}) == "RAM" &&
-            BML::search(m, {"memory", "content"}) == "Data" &&
-            BML::search(m, {"memory", "architecture"}) == "ARM6") {
-          Game::Memory file;
-          if (game.memory(file, m) && file.nonVolatile) {
-            writeCallback(udata_wr, "save.ram", armdsp.programRAM, (16 * 1024));
-          }
-        }
-      }
-    }
-    //processor(architecture=HG51BS169)
-    else if (arch == "HG51BS169") {
-      for (std::string& m : BML::searchList(p, "memory")) {
-        if (BML::search(m, {"memory", "type"}) == "RAM") {
-          std::string content = BML::search(m, {"memory", "content"});
-          if (content == "Data" && BML::search(m, {"memory", "architecture"}) == "HG51BS169") {
-            Game::Memory file;
-            if (game.memory(file, m) && file.nonVolatile) {
-              writeCallback(udata_wr, "save.ram", hitachidsp.dataRAM, (3 * 1024));
-            }
-          }
-          else if (content == "Save") {
-            writeCallback(udata_wr, "save.ram", hitachidsp.ram.data(), hitachidsp.ram.size());
-          }
-        }
-      }
-    }
-  }
-
-  std::vector<std::string> rtclist = BML::searchList(board, "rtc");
-  for (std::string& rtc : rtclist) {
-    std::string manufacturer = BML::search(rtc, {"rtc", "manufacturer"});
+    uint8_t data[16] = {0};
     //rtc(manufacturer=Epson)
-    if (manufacturer == "Epson") {
-      std::string memory = BML::searchNode(rtc, {"rtc", "memory"});
-      Game::Memory file;
-      if (game.memory(file, memory) && file.nonVolatile) {
-        uint8_t data[16] = {0};
-        epsonrtc.save(data);
-        writeCallback(udata_wr, "time.rtc", data, 16);
-      }
+    if (rtc.manufacturer == "Epson") {
+      epsonrtc.save(data);
+      writeCallback(udata_wr, "time.rtc", data, 16);
     }
     //rtc(manufacturer=Sharp)
-    else if (manufacturer == "Sharp") {
-      std::string memory = BML::searchNode(rtc, {"rtc", "memory"});
-      Game::Memory file;
-      if (game.memory(file, memory) && file.nonVolatile) {
-        uint8_t data[16] = {0};
-        sharprtc.save(data);
-        writeCallback(udata_wr, "time.rtc", data, 16);
-      }
+    else if (rtc.manufacturer == "Sharp") {
+      sharprtc.save(data);
+      writeCallback(udata_wr, "time.rtc", data, 16);
     }
   }
 
@@ -1333,38 +1028,23 @@ void Cartridge::save() {
     icd.save();
   }
   if(has.BSMemorySlot) {
-    for (std::string& m : BML::searchList(slotBSMemory.document, "memory")) {
-      if (BML::search(m, {"memory", "type"}) == "Flash" &&
-          BML::search(m, {"memory", "content"}) == "Program") {
-        if(Game::Memory memory = Game::Memory(m)) {
-          if (bsmemory.memory.data() != nullptr) {
-            writeCallback(udata_wr, memory.name(), bsmemory.memory.data(), memory.size);
-          }
-        }
+    for (const Game::Memory& memory : slotBSMemory.memoryList) {
+      if (memory.type == "Flash" && memory.content == "Program" && bsmemory.memory.data() != nullptr) {
+        writeCallback(udata_wr, memory.name(), bsmemory.memory.data(), memory.size);
       }
     }
   }
   if(has.SufamiTurboSlotA) {
-    for (std::string& m : BML::searchList(slotSufamiTurboA.document, "memory")) {
-      if (BML::search(m, {"memory", "type"}) == "RAM" &&
-          BML::search(m, {"memory", "content"}) == "Save") {
-        if(Game::Memory memory = Game::Memory(m)) {
-          if (memory.nonVolatile) {
-            writeCallback(udata_wr, "sufamiA.ram", sufamiturboA.ram.data(), memory.size);
-          }
-        }
+    for (const Game::Memory& memory : slotSufamiTurboA.memoryList) {
+      if (memory.type == "RAM" && memory.content == "Save" && memory.nonVolatile) {
+        writeCallback(udata_wr, "sufamiA.ram", sufamiturboA.ram.data(), memory.size);
       }
     }
   }
   if(has.SufamiTurboSlotB) {
-    for (std::string& m : BML::searchList(slotSufamiTurboB.document, "memory")) {
-      if (BML::search(m, {"memory", "type"}) == "RAM" &&
-          BML::search(m, {"memory", "content"}) == "Save") {
-        if(Game::Memory memory = Game::Memory(m)) {
-          if (memory.nonVolatile) {
-            writeCallback(udata_wr, "sufamiB.ram", sufamiturboB.ram.data(), memory.size);
-          }
-        }
+    for (const Game::Memory& memory : slotSufamiTurboB.memoryList) {
+      if (memory.type == "RAM" && memory.content == "Save" && memory.nonVolatile) {
+        writeCallback(udata_wr, "sufamiB.ram", sufamiturboB.ram.data(), memory.size);
       }
     }
   }
@@ -1374,74 +1054,68 @@ void Cartridge::setRegion(std::string region) {
     forceRegion = region;
 }
 
-void Cartridge::setRomBSMemory(std::vector<uint8_t>& data, std::string& loc) {
+void Cartridge::setRomBSMemory(std::vector<uint8_t>& data, std::string&) {
+  slotBSMemory = {};
   slotBSMemory.prgrom = data;
-  Heuristics::BSMemory heuristics = Heuristics::BSMemory(data, loc);
 
   std::stringstream dbfile;
   if (openStreamCallback(udata_s, "BSMemory.bml", dbfile)) {
     logger.log(Logger::DBG, "Loaded BSMemory.bml\n");
   }
 
-  std::string sha256 = sha256_digest(data.data(), data.size());
-  std::string manifest = BML::gendoc(dbfile, "game", "sha256", sha256);
-
-  slotBSMemory.document = manifest.empty() ? heuristics.manifest() : manifest;
+  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), slotBSMemory)) {
+    Heuristics::BSMemory(data).game(slotBSMemory);
+  }
 }
 
-void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string& loc) {
+void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string&) {
+  slotSufamiTurboA = {};
   slotSufamiTurboA.prgrom = data;
-  Heuristics::SufamiTurbo heuristics = Heuristics::SufamiTurbo(data, loc);
 
   std::stringstream dbfile;
   if (openStreamCallback(udata_s, "SufamiTurbo.bml", dbfile)) {
     logger.log(Logger::DBG, "Loaded SufamiTurbo.bml\n");
   }
 
-  std::string sha256 = sha256_digest(data.data(), data.size());
-  std::string manifest = BML::gendoc(dbfile, "game", "sha256", sha256);
-
-  slotSufamiTurboA.document = manifest.empty() ? heuristics.manifest() : manifest;
+  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), slotSufamiTurboA)) {
+    Heuristics::SufamiTurbo(data).game(slotSufamiTurboA);
+  }
 
   has.SufamiTurboSlotA = true;
 }
 
-void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data, std::string& loc) {
+void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data, std::string&) {
+  slotSufamiTurboB = {};
   slotSufamiTurboB.prgrom = data;
-  Heuristics::SufamiTurbo heuristics = Heuristics::SufamiTurbo(data, loc);
 
   std::stringstream dbfile;
   if (openStreamCallback(udata_s, "SufamiTurbo.bml", dbfile)) {
     logger.log(Logger::DBG, "Loaded SufamiTurbo.bml\n");
   }
 
-  std::string sha256 = sha256_digest(data.data(), data.size());
-  std::string manifest = BML::gendoc(dbfile, "game", "sha256", sha256);
-
-  slotSufamiTurboB.document = manifest.empty() ? heuristics.manifest() : manifest;
+  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), slotSufamiTurboB)) {
+    Heuristics::SufamiTurbo(data).game(slotSufamiTurboB);
+  }
 
   has.SufamiTurboSlotB = true;
 }
 
-void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string& loc) {
-  Heuristics::SuperFamicom heuristics = Heuristics::SuperFamicom(data, loc);
+void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string&) {
+  Heuristics::SuperFamicom heuristics = Heuristics::SuperFamicom(data);
+  game = {};
 
   std::stringstream dbfile;
   if (openStreamCallback(udata_s, "SuperFamicom.bml", dbfile)) {
     logger.log(Logger::DBG, "Loaded SuperFamicom.bml\n");
   }
 
-  std::string sha256 = sha256_digest(data.data(), data.size());
-  std::string manifest = BML::gendoc(dbfile, "game", "sha256", sha256);
-
-  if (manifest.empty()) {
-    game.document = heuristics.manifest();
+  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), game)) {
+    heuristics.game(game);
   }
-  else {
+  else if (game.title.empty()) {
     //the internal ROM header title is not present in the database, but
     //is needed for internal core overrides
-    manifest += "  title: " + heuristics.title() + "\n";
-    game.document = manifest;
+    game.title = heuristics.title();
   }
 
   if (heuristics.title() == "Satellaview BS-X" && data.size() >= 0x100000) {

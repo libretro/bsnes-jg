@@ -19,14 +19,11 @@
 
 #pragma once
 
+#include "emulator.hpp"
+
 namespace BML {
 
-std::string gendoc(std::istream&, std::string, std::string, std::string);
-bool exists(std::string, std::vector<std::string>);
-std::string search(std::string, std::vector<std::string>);
-std::string searchBoard(std::string, std::string);
-std::vector<std::string> searchList(std::string, std::string);
-std::vector<std::string> searchListShallow(std::string, std::string, std::string);
-std::string searchNode(std::string, std::vector<std::string>);
+bool board(const std::string&, const std::string&, SuperFamicom::Board&);
+bool game(std::istream&, const std::string&, SuperFamicom::Game&);
 
 }
