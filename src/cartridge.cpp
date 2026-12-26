@@ -167,6 +167,17 @@ static Game slotSufamiTurboB;
 
 Cartridge cartridge;
 
+//the name of the firmware a coprocessor needs, as the game lists it
+static std::string firmware() {
+  for (const Game::Memory& memory : game.memoryList) {
+    if (memory.identifier.empty()) continue;
+    std::string ident = memory.identifier;
+    std::transform(ident.begin(), ident.end(), ident.begin(), ::tolower);
+    return ident;
+  }
+  return {};
+}
+
 unsigned Cartridge::pathID() const { return information.pathID; }
 std::string Cartridge::region() const { return information.region; }
 std::string Cartridge::headerTitle() const { return game.title; }
@@ -258,14 +269,12 @@ void Cartridge::loadBSMemory(const Board::Slot& slot) {
   if(romCallback(udata_rom, ID::BSMemory)) {
     bsmemory.pathID = ID::BSMemory;
 
-    if (!slotBSMemory.document.empty()) {
-      slotBSMemory.load(slotBSMemory.document);
-      if (Game::Memory memory = Game::Memory(BML::searchNode(slotBSMemory.document, {"game", "board", "memory"}))) {
-        bsmemory.ROM = memory.type == "ROM";
-        bsmemory.memory.allocate(memory.size);
-        for (unsigned i = 0; i < memory.size; ++i) {
-          bsmemory.memory.data()[i] = slotBSMemory.prgrom.data()[i];
-        }
+    if (!slotBSMemory.memoryList.empty() && slotBSMemory.memoryList[0]) {
+      const Game::Memory& memory = slotBSMemory.memoryList[0];
+      bsmemory.ROM = memory.type == "ROM";
+      bsmemory.memory.allocate(memory.size);
+      for (unsigned i = 0; i < memory.size; ++i) {
+        bsmemory.memory.data()[i] = slotBSMemory.prgrom.data()[i];
       }
     }
 
@@ -352,12 +361,11 @@ bool Cartridge::load() {
   information.region = forceRegion.empty() ? "Auto" : forceRegion;
   forceRegion.clear();
 
-  if(!romCallback(udata_rom, ID::SuperFamicom) || game.document.empty())
+  //a game that was not recognized has no board
+  if(!romCallback(udata_rom, ID::SuperFamicom) || game.board.empty())
     return false;
 
   information.pathID = ID::SuperFamicom;
-
-  game.load(game.document);
 
   // If there is no such board, it is not supported
   if (!loadBoard(game.board))
@@ -652,10 +660,7 @@ bool Cartridge::load() {
         necdsp.Frequency = 7600000;
       }
 
-      std::vector<std::string> identifiers = BML::searchList(game.document, "identifier");
-      std::string ident = identifiers[0].erase(0, identifiers[0].find_first_of(' ') + 1);
-      ident.pop_back();
-      std::transform(ident.begin(), ident.end(), ident.begin(), ::tolower);
+      const std::string ident = firmware();
 
       bool failed = false;
 
@@ -719,10 +724,7 @@ bool Cartridge::load() {
         necdsp.Frequency = 11000000;
       }
 
-      std::vector<std::string> identifiers = BML::searchList(game.document, "identifier");
-      std::string ident = identifiers[0].erase(0, identifiers[0].find_first_of(' ') + 1);
-      ident.pop_back();
-      std::transform(ident.begin(), ident.end(), ident.begin(), ::tolower);
+      const std::string ident = firmware();
 
       bool failed = false;
 
@@ -832,28 +834,19 @@ bool Cartridge::load() {
       //slot(type=SufamiTurbo)[0]
       if (i == 0 && romCallback(udata_rom, ID::SufamiTurboA)) {
         sufamiturboA.pathID = ID::SufamiTurboA;
-        if (!slotSufamiTurboA.document.empty()) {
-          slotSufamiTurboA.load(slotSufamiTurboA.document);
-          for (std::string& m : BML::searchList(slotSufamiTurboA.document, "memory")) {
-            std::string type = BML::search(m, {"memory", "type"});
-            std::string content = BML::search(m, {"memory", "content"});
-            if (type == "ROM" && content == "Program") {
-              if(Game::Memory memory = Game::Memory(m)) {
-                sufamiturboA.rom.allocate(memory.size);
-                for (unsigned n = 0; n < memory.size; ++n) {
-                  sufamiturboA.rom.data()[n] = slotSufamiTurboA.prgrom.data()[n];
-                }
-              }
+        for (const Game::Memory& memory : slotSufamiTurboA.memoryList) {
+          if (memory.type == "ROM" && memory.content == "Program") {
+            sufamiturboA.rom.allocate(memory.size);
+            for (unsigned n = 0; n < memory.size; ++n) {
+              sufamiturboA.rom.data()[n] = slotSufamiTurboA.prgrom.data()[n];
             }
-            else if (type == "RAM" && content == "Save") {
-              if(Game::Memory memory = Game::Memory(m)) {
-                sufamiturboA.ram.allocate(memory.size);
-                std::vector<uint8_t> sramfile;
-                if (openFileCallback(udata_v, "sufamiA.ram", sramfile)) {
-                  for (unsigned n = 0; n < memory.size; ++n) {
-                    sufamiturboA.ram.data()[n] = sramfile[n];
-                  }
-                }
+          }
+          else if (memory.type == "RAM" && memory.content == "Save") {
+            sufamiturboA.ram.allocate(memory.size);
+            std::vector<uint8_t> sramfile;
+            if (openFileCallback(udata_v, "sufamiA.ram", sramfile)) {
+              for (unsigned n = 0; n < memory.size; ++n) {
+                sufamiturboA.ram.data()[n] = sramfile[n];
               }
             }
           }
@@ -864,28 +857,19 @@ bool Cartridge::load() {
       //slot(type=SufamiTurbo)[1]
       else if (i == 1 && romCallback(udata_rom, ID::SufamiTurboB)) {
         sufamiturboB.pathID = ID::SufamiTurboB;
-        if (!slotSufamiTurboB.document.empty()) {
-          slotSufamiTurboB.load(slotSufamiTurboB.document);
-          for (std::string& m : BML::searchList(slotSufamiTurboB.document, "memory")) {
-            std::string type = BML::search(m, {"memory", "type"});
-            std::string content = BML::search(m, {"memory", "content"});
-            if (type == "ROM" && content == "Program") {
-              if(Game::Memory memory = Game::Memory(m)) {
-                sufamiturboB.rom.allocate(memory.size);
-                for (unsigned n = 0; n < memory.size; ++n) {
-                  sufamiturboB.rom.data()[n] = slotSufamiTurboB.prgrom.data()[n];
-                }
-              }
+        for (const Game::Memory& memory : slotSufamiTurboB.memoryList) {
+          if (memory.type == "ROM" && memory.content == "Program") {
+            sufamiturboB.rom.allocate(memory.size);
+            for (unsigned n = 0; n < memory.size; ++n) {
+              sufamiturboB.rom.data()[n] = slotSufamiTurboB.prgrom.data()[n];
             }
-            else if (type == "RAM" && content == "Save") {
-              if(Game::Memory memory = Game::Memory(m)) {
-                sufamiturboB.ram.allocate(memory.size);
-                std::vector<uint8_t> sramfile;
-                if (openFileCallback(udata_v, "sufamiB.ram", sramfile)) {
-                  for (unsigned n = 0; n < memory.size; ++n) {
-                    sufamiturboB.ram.data()[n] = sramfile[n];
-                  }
-                }
+          }
+          else if (memory.type == "RAM" && memory.content == "Save") {
+            sufamiturboB.ram.allocate(memory.size);
+            std::vector<uint8_t> sramfile;
+            if (openFileCallback(udata_v, "sufamiB.ram", sramfile)) {
+              for (unsigned n = 0; n < memory.size; ++n) {
+                sufamiturboB.ram.data()[n] = sramfile[n];
               }
             }
           }
@@ -1044,38 +1028,23 @@ void Cartridge::save() {
     icd.save();
   }
   if(has.BSMemorySlot) {
-    for (std::string& m : BML::searchList(slotBSMemory.document, "memory")) {
-      if (BML::search(m, {"memory", "type"}) == "Flash" &&
-          BML::search(m, {"memory", "content"}) == "Program") {
-        if(Game::Memory memory = Game::Memory(m)) {
-          if (bsmemory.memory.data() != nullptr) {
-            writeCallback(udata_wr, memory.name(), bsmemory.memory.data(), memory.size);
-          }
-        }
+    for (const Game::Memory& memory : slotBSMemory.memoryList) {
+      if (memory.type == "Flash" && memory.content == "Program" && bsmemory.memory.data() != nullptr) {
+        writeCallback(udata_wr, memory.name(), bsmemory.memory.data(), memory.size);
       }
     }
   }
   if(has.SufamiTurboSlotA) {
-    for (std::string& m : BML::searchList(slotSufamiTurboA.document, "memory")) {
-      if (BML::search(m, {"memory", "type"}) == "RAM" &&
-          BML::search(m, {"memory", "content"}) == "Save") {
-        if(Game::Memory memory = Game::Memory(m)) {
-          if (memory.nonVolatile) {
-            writeCallback(udata_wr, "sufamiA.ram", sufamiturboA.ram.data(), memory.size);
-          }
-        }
+    for (const Game::Memory& memory : slotSufamiTurboA.memoryList) {
+      if (memory.type == "RAM" && memory.content == "Save" && memory.nonVolatile) {
+        writeCallback(udata_wr, "sufamiA.ram", sufamiturboA.ram.data(), memory.size);
       }
     }
   }
   if(has.SufamiTurboSlotB) {
-    for (std::string& m : BML::searchList(slotSufamiTurboB.document, "memory")) {
-      if (BML::search(m, {"memory", "type"}) == "RAM" &&
-          BML::search(m, {"memory", "content"}) == "Save") {
-        if(Game::Memory memory = Game::Memory(m)) {
-          if (memory.nonVolatile) {
-            writeCallback(udata_wr, "sufamiB.ram", sufamiturboB.ram.data(), memory.size);
-          }
-        }
+    for (const Game::Memory& memory : slotSufamiTurboB.memoryList) {
+      if (memory.type == "RAM" && memory.content == "Save" && memory.nonVolatile) {
+        writeCallback(udata_wr, "sufamiB.ram", sufamiturboB.ram.data(), memory.size);
       }
     }
   }
@@ -1085,74 +1054,68 @@ void Cartridge::setRegion(std::string region) {
     forceRegion = region;
 }
 
-void Cartridge::setRomBSMemory(std::vector<uint8_t>& data, std::string& loc) {
+void Cartridge::setRomBSMemory(std::vector<uint8_t>& data, std::string&) {
+  slotBSMemory = {};
   slotBSMemory.prgrom = data;
-  Heuristics::BSMemory heuristics = Heuristics::BSMemory(data, loc);
 
   std::stringstream dbfile;
   if (openStreamCallback(udata_s, "BSMemory.bml", dbfile)) {
     logger.log(Logger::DBG, "Loaded BSMemory.bml\n");
   }
 
-  std::string sha256 = sha256_digest(data.data(), data.size());
-  std::string manifest = BML::gendoc(dbfile, "game", "sha256", sha256);
-
-  slotBSMemory.document = manifest.empty() ? heuristics.manifest() : manifest;
+  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), slotBSMemory)) {
+    Heuristics::BSMemory(data).game(slotBSMemory);
+  }
 }
 
-void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string& loc) {
+void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string&) {
+  slotSufamiTurboA = {};
   slotSufamiTurboA.prgrom = data;
-  Heuristics::SufamiTurbo heuristics = Heuristics::SufamiTurbo(data, loc);
 
   std::stringstream dbfile;
   if (openStreamCallback(udata_s, "SufamiTurbo.bml", dbfile)) {
     logger.log(Logger::DBG, "Loaded SufamiTurbo.bml\n");
   }
 
-  std::string sha256 = sha256_digest(data.data(), data.size());
-  std::string manifest = BML::gendoc(dbfile, "game", "sha256", sha256);
-
-  slotSufamiTurboA.document = manifest.empty() ? heuristics.manifest() : manifest;
+  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), slotSufamiTurboA)) {
+    Heuristics::SufamiTurbo(data).game(slotSufamiTurboA);
+  }
 
   has.SufamiTurboSlotA = true;
 }
 
-void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data, std::string& loc) {
+void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data, std::string&) {
+  slotSufamiTurboB = {};
   slotSufamiTurboB.prgrom = data;
-  Heuristics::SufamiTurbo heuristics = Heuristics::SufamiTurbo(data, loc);
 
   std::stringstream dbfile;
   if (openStreamCallback(udata_s, "SufamiTurbo.bml", dbfile)) {
     logger.log(Logger::DBG, "Loaded SufamiTurbo.bml\n");
   }
 
-  std::string sha256 = sha256_digest(data.data(), data.size());
-  std::string manifest = BML::gendoc(dbfile, "game", "sha256", sha256);
-
-  slotSufamiTurboB.document = manifest.empty() ? heuristics.manifest() : manifest;
+  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), slotSufamiTurboB)) {
+    Heuristics::SufamiTurbo(data).game(slotSufamiTurboB);
+  }
 
   has.SufamiTurboSlotB = true;
 }
 
-void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string& loc) {
-  Heuristics::SuperFamicom heuristics = Heuristics::SuperFamicom(data, loc);
+void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string&) {
+  Heuristics::SuperFamicom heuristics = Heuristics::SuperFamicom(data);
+  game = {};
 
   std::stringstream dbfile;
   if (openStreamCallback(udata_s, "SuperFamicom.bml", dbfile)) {
     logger.log(Logger::DBG, "Loaded SuperFamicom.bml\n");
   }
 
-  std::string sha256 = sha256_digest(data.data(), data.size());
-  std::string manifest = BML::gendoc(dbfile, "game", "sha256", sha256);
-
-  if (manifest.empty()) {
-    game.document = heuristics.manifest();
+  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), game)) {
+    heuristics.game(game);
   }
-  else {
+  else if (game.title.empty()) {
     //the internal ROM header title is not present in the database, but
     //is needed for internal core overrides
-    manifest += "  title: " + heuristics.title() + "\n";
-    game.document = manifest;
+    game.title = heuristics.title();
   }
 
   if (heuristics.title() == "Satellaview BS-X" && data.size() >= 0x100000) {

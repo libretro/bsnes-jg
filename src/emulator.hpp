@@ -31,16 +31,13 @@ namespace SuperFamicom {
 //incremented only when serialization format changes
 static const std::string SerializerVersion = "115";
 
+//what a cartridge is, from the database or from its header
 struct Game {
   struct Memory;
-  struct Oscillator;
 
-  void load(std::string);
   bool memory(Game::Memory&, const Game::Memory&);
 
   struct Memory {
-    Memory() = default;
-    Memory(std::string);
     explicit operator bool() const;
     std::string name() const;
 
@@ -54,17 +51,9 @@ struct Game {
   };
 
   struct Oscillator {
-    Oscillator() = default;
-    Oscillator(std::string);
-    explicit operator bool() const;
-
     unsigned frequency;
   };
 
-  std::string document;
-  std::string sha256;
-  std::string label;
-  std::string name;
   std::string title;
   std::string region;
   std::string revision;

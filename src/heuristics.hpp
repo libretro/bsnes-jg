@@ -20,60 +20,33 @@
 
 #pragma once
 
+#include "emulator.hpp"
+
 namespace Heuristics {
 
-struct Memory {
-  Memory& type(std::string);
-  Memory& size(size_t);
-  Memory& content(std::string);
-  Memory& manufacturer(std::string);
-  Memory& architecture(std::string);
-  Memory& identifier(std::string);
-  Memory& isVolatile();
-
-  std::string text() const;
-
-  std::string _type;
-  bool _battery;
-  size_t _size;
-  std::string _content;
-  std::string _manufacturer;
-  std::string _architecture;
-  std::string _identifier;
-  bool _volatile;
-};
-
-struct Oscillator {
-  Oscillator& frequency(unsigned);
-  std::string text() const;
-  unsigned _frequency;
-};
-
 struct BSMemory {
-  BSMemory(std::vector<uint8_t>&, std::string);
+  BSMemory(std::vector<uint8_t>&);
   explicit operator bool() const;
-  std::string manifest() const;
+  void game(::SuperFamicom::Game&) const;
 
 private:
   std::vector<uint8_t>& data;
-  std::string location;
 };
 
 struct SufamiTurbo {
-  SufamiTurbo(std::vector<uint8_t>&, std::string);
+  SufamiTurbo(std::vector<uint8_t>&);
   explicit operator bool() const;
-  std::string manifest() const;
+  void game(::SuperFamicom::Game&) const;
 
 private:
   std::vector<uint8_t>& data;
-  std::string location;
 };
 
 struct SuperFamicom {
-  SuperFamicom(std::vector<uint8_t>&, std::string);
+  SuperFamicom(std::vector<uint8_t>&);
   explicit operator bool() const;
 
-  std::string manifest() const;
+  void game(::SuperFamicom::Game&) const;
   std::string region() const;
   std::string videoRegion() const;
   std::string revision() const;
@@ -99,7 +72,6 @@ private:
   std::string firmwareNEC() const;
 
   std::vector<uint8_t>& data;
-  std::string location;
   unsigned headerAddress = 0;
 };
 }

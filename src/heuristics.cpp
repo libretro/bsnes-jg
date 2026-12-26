@@ -19,137 +19,63 @@
  */
 
 #include <cstdint>
-#include <iomanip>
-#include <iostream>
 #include <sstream>
+#include <string>
 #include <vector>
-
-#include "sha256.hpp"
 
 #include "heuristics.hpp"
 #include "logger.hpp"
 
 namespace Heuristics {
 
-Memory& Memory::type(std::string type) {
-  _type = type;
-  return *this;
+static ::SuperFamicom::Game::Memory memory(
+  const std::string& type, unsigned size, const std::string& content,
+  const std::string& manufacturer = "", const std::string& architecture = "",
+  const std::string& identifier = "", bool nonVolatile = true
+) {
+  ::SuperFamicom::Game::Memory mem;
+  mem.type = type;
+  mem.size = size;
+  mem.content = content;
+  mem.manufacturer = manufacturer;
+  mem.architecture = architecture;
+  mem.identifier = identifier;
+  mem.nonVolatile = nonVolatile;
+  return mem;
 }
 
-Memory& Memory::size(size_t size) {
-  _size = size;
-  return *this;
-}
-
-Memory& Memory::content(std::string content) {
-  _content = content;
-  return *this;
-}
-
-Memory& Memory::manufacturer(std::string manufacturer) {
-  _manufacturer = manufacturer;
-  return *this;
-}
-
-Memory& Memory::architecture(std::string architecture) {
-  _architecture = architecture;
-  return *this;
-}
-
-Memory& Memory::identifier(std::string identifier) {
-  _identifier = identifier;
-  return *this;
-}
-
-Memory& Memory::isVolatile() {
-  _volatile = true;
-  return *this;
-}
-
-std::string Memory::text() const {
-  std::stringstream output;
-  output << "    memory\n";
-  output << "      type: " << _type << "\n";
-  output << "      size: 0x" << std::hex << _size << "\n";
-  output << "      content: " << _content << "\n";
-  if(!_manufacturer.empty())
-    output << "      manufacturer: " << _manufacturer << "\n";
-  if(!_architecture.empty())
-    output << "      architecture: " << _architecture << "\n";
-  if(!_identifier.empty())
-    output << "      identifier: " << _identifier << "\n";
-  if(_volatile)
-    output << "      volatile\n";
-  return output.str();
-}
-
-Oscillator& Oscillator::frequency(unsigned frequency) {
-  _frequency = frequency;
-  return *this;
-}
-
-std::string Oscillator::text() const {
-  std::stringstream output;
-  output << "    oscillator\n";
-  output << "      frequency: " << _frequency << "\n";
-  return output.str();
-}
-
-BSMemory::BSMemory(std::vector<uint8_t>& dat, std::string loc) : data(dat), location(loc) {
+BSMemory::BSMemory(std::vector<uint8_t>& dat) : data(dat) {
 }
 
 BSMemory::operator bool() const {
   return data.size() >= 0x8000;
 }
 
-std::string BSMemory::manifest() const {
-  if(!operator bool()) return {};
+void BSMemory::game(::SuperFamicom::Game& game) const {
+  if(!operator bool()) return;
 
-  std::string gamename(location);
-  gamename = gamename.substr(0, gamename.find_last_of("."));
-  gamename = gamename.substr(gamename.find_last_of("/\\") + 1);
-
-  std::string output;
-  output += "game\n";
-  output += "  sha256: " + sha256_digest(data.data(), data.size()) + "\n";
-  output += "  label:  " + gamename + "\n";
-  output += "  name:   " + gamename + "\n";
-  output += "  board\n";
-  output += Memory{}.type("Flash").size(data.size()).content("Program").text();
-  return output;
+  game.memoryList.push_back(memory("Flash", data.size(), "Program"));
 }
 
-SufamiTurbo::SufamiTurbo(std::vector<uint8_t>& dat, std::string loc) : data(dat), location(loc) {
+SufamiTurbo::SufamiTurbo(std::vector<uint8_t>& dat) : data(dat) {
 }
 
 SufamiTurbo::operator bool() const {
   return data.size() >= 0x20000;
 }
 
-std::string SufamiTurbo::manifest() const {
-  if(!operator bool()) return {};
+void SufamiTurbo::game(::SuperFamicom::Game& game) const {
+  if(!operator bool()) return;
 
   unsigned ramSize = data[0x37] *   0x800;  //  2KB
 
-  std::string gamename(location);
-  gamename = gamename.substr(0, gamename.find_last_of("."));
-  gamename = gamename.substr(gamename.find_last_of("/\\") + 1);
-
-  std::string output;
-  output += "game\n";
-  output += "  sha256: " + sha256_digest(data.data(), data.size()) + "\n";
-  output += "  label:  " + gamename + "\n";
-  output += "  name:   " + gamename + "\n";
-  output += "  board\n";
-  output += Memory{}.type("ROM").size(data.size()).content("Program").text();
+  game.memoryList.push_back(memory("ROM", data.size(), "Program"));
 
   if(ramSize)
-    output += Memory{}.type("RAM").size(ramSize).content("Save").text();
-
-  return output;
+    game.memoryList.push_back(memory("RAM", ramSize, "Save"));
 }
 
-SuperFamicom::SuperFamicom(std::vector<uint8_t>& dat, std::string loc) : data(dat), location(loc) {
+SuperFamicom::SuperFamicom(std::vector<uint8_t>& dat) : data(dat) {
   if((size() & 0x7fff) == 512) {
     //remove header if present
     //nall::memory::move(&dat[0], &dat[512], size() - 512);
@@ -176,22 +102,13 @@ SuperFamicom::operator bool() const {
   return headerAddress;
 }
 
-std::string SuperFamicom::manifest() const {
-  if(!operator bool()) return {};
+void SuperFamicom::game(::SuperFamicom::Game& game) const {
+  if(!operator bool()) return;
 
-  std::string gamename(location);
-  gamename = gamename.substr(0, gamename.find_last_of("."));
-  gamename = gamename.substr(gamename.find_last_of("/\\") + 1);
-
-  std::string output;
-  output += "game\n";
-  output += "  sha256:   " + sha256_digest(data.data(), data.size()) + "\n";
-  output += "  label:    " + gamename + "\n";
-  output += "  name:     " + gamename + "\n";
-  output += "  title:    " + title() + "\n";
-  output += "  region:   " + region() + "\n";
-  output += "  revision: " + revision() + "\n";
-  output += "  board:    " + board() + "\n";
+  game.title = title();
+  game.region = region();
+  game.revision = revision();
+  game.board = board();
 
   std::string board = this->board();
   board.erase(board.find_last_not_of("#A") + 1);
@@ -209,66 +126,64 @@ std::string SuperFamicom::manifest() const {
 
   if(unsigned size = romSize()) {
     if(btokens[0] == "SPC7110" && size > 0x100000) {
-      output += Memory{}.type("ROM").size(0x100000).content("Program").text();
-      output += Memory{}.type("ROM").size(size - 0x100000).content("Data").text();
+      game.memoryList.push_back(memory("ROM", 0x100000, "Program"));
+      game.memoryList.push_back(memory("ROM", size - 0x100000, "Data"));
     } else if(btokens[0] == "EXSPC7110" && size == 0x700000) {
       //Tengai Maykou Zero (fan translation)
-      output += Memory{}.type("ROM").size(0x100000).content("Program").text();
-      output += Memory{}.type("ROM").size(0x500000).content("Data").text();
-      output += Memory{}.type("ROM").size(0x100000).content("Expansion").text();
+      game.memoryList.push_back(memory("ROM", 0x100000, "Program"));
+      game.memoryList.push_back(memory("ROM", 0x500000, "Data"));
+      game.memoryList.push_back(memory("ROM", 0x100000, "Expansion"));
     } else {
-      output += Memory{}.type("ROM").size(size).content("Program").text();
+      game.memoryList.push_back(memory("ROM", size, "Program"));
     }
   }
 
   if(unsigned size = ramSize()) {
-    output += Memory{}.type("RAM").size(size).content("Save").text();
+    game.memoryList.push_back(memory("RAM", size, "Save"));
   }
 
   if(unsigned size = expansionRamSize()) {
-    output += Memory{}.type("RAM").size(size).content("Save").text();
+    game.memoryList.push_back(memory("RAM", size, "Save"));
   }
 
   if(0) {
   } else if(btokens[0] == "ARM") {
-    output += Memory{}.type("ROM").size(0x20000).content("Program").manufacturer("SETA").architecture("ARM6").identifier(firmwareARM()).text();
-    output += Memory{}.type("ROM").size( 0x8000).content("Data"   ).manufacturer("SETA").architecture("ARM6").identifier(firmwareARM()).text();
-    output += Memory{}.type("RAM").size( 0x4000).content("Data"   ).manufacturer("SETA").architecture("ARM6").identifier(firmwareARM()).isVolatile().text();
-    output += Oscillator{}.frequency(21440000).text();
+    game.memoryList.push_back(memory("ROM", 0x20000, "Program", "SETA", "ARM6", firmwareARM()));
+    game.memoryList.push_back(memory("ROM", 0x8000, "Data", "SETA", "ARM6", firmwareARM()));
+    game.memoryList.push_back(memory("RAM", 0x4000, "Data", "SETA", "ARM6", firmwareARM(), false));
+    game.oscillatorList.push_back({21440000});
   } else if(btokens[0] == "BS" && btokens[1] == "MCC") {
-    output += Memory{}.type("RAM").size(0x80000).content("Download").text();
+    game.memoryList.push_back(memory("RAM", 0x80000, "Download"));
   } else if(btokens[0] == "EXNEC") {
-    output += Memory{}.type("ROM").size(0xc000).content("Program").manufacturer("NEC").architecture("uPD96050").identifier(firmwareEXNEC()).text();
-    output += Memory{}.type("ROM").size(0x1000).content("Data"   ).manufacturer("NEC").architecture("uPD96050").identifier(firmwareEXNEC()).text();
-    output += Memory{}.type("RAM").size(0x1000).content("Data"   ).manufacturer("NEC").architecture("uPD96050").identifier(firmwareEXNEC()).text();
-    output += Oscillator{}.frequency(firmwareEXNEC() == "ST010" ? 11000000 : 15000000).text();
+    game.memoryList.push_back(memory("ROM", 0xc000, "Program", "NEC", "uPD96050", firmwareEXNEC()));
+    game.memoryList.push_back(memory("ROM", 0x1000, "Data", "NEC", "uPD96050", firmwareEXNEC()));
+    game.memoryList.push_back(memory("RAM", 0x1000, "Data", "NEC", "uPD96050", firmwareEXNEC()));
+    game.oscillatorList.push_back({firmwareEXNEC() == "ST010" ? 11000000u : 15000000u});
   } else if(btokens[0] == "GB") {
-    output += Memory{}.type("ROM").size(0x100).content("Boot").manufacturer("Nintendo").architecture("LR35902").identifier(firmwareGB()).text();
+    game.memoryList.push_back(memory("ROM", 0x100, "Boot", "Nintendo", "LR35902", firmwareGB()));
   if(firmwareGB() == "SGB2")
-    output += Oscillator{}.frequency(20971520).text();
+    game.oscillatorList.push_back({20971520});
   } else if(btokens[0] == "GSU") {
   //todo: MARIO CHIP 1 uses CPU oscillator
-    output += Oscillator{}.frequency(21440000).text();
+    game.oscillatorList.push_back({21440000});
   } else if(btokens[0] == "HITACHI") {
-    output += Memory{}.type("ROM").size(0xc00).content("Data").manufacturer("Hitachi").architecture("HG51BS169").identifier(firmwareHITACHI()).text();
-    output += Memory{}.type("RAM").size(0xc00).content("Data").manufacturer("Hitachi").architecture("HG51BS169").identifier(firmwareHITACHI()).isVolatile().text();
-    output += Oscillator{}.frequency(20000000).text();
+    game.memoryList.push_back(memory("ROM", 0xc00, "Data", "Hitachi", "HG51BS169", firmwareHITACHI()));
+    game.memoryList.push_back(memory("RAM", 0xc00, "Data", "Hitachi", "HG51BS169", firmwareHITACHI(), false));
+    game.oscillatorList.push_back({20000000});
   } else if(btokens[0] == "NEC") {
-    output += Memory{}.type("ROM").size(0x1800).content("Program").manufacturer("NEC").architecture("uPD7725").identifier(firmwareNEC()).text();
-    output += Memory{}.type("ROM").size( 0x800).content("Data"   ).manufacturer("NEC").architecture("uPD7725").identifier(firmwareNEC()).text();
-    output += Memory{}.type("RAM").size( 0x200).content("Data"   ).manufacturer("NEC").architecture("uPD7725").identifier(firmwareNEC()).isVolatile().text();
-    output += Oscillator{}.frequency(7600000).text();
+    game.memoryList.push_back(memory("ROM", 0x1800, "Program", "NEC", "uPD7725", firmwareNEC()));
+    game.memoryList.push_back(memory("ROM", 0x800, "Data", "NEC", "uPD7725", firmwareNEC()));
+    game.memoryList.push_back(memory("RAM", 0x200, "Data", "NEC", "uPD7725", firmwareNEC(), false));
+    game.oscillatorList.push_back({7600000});
   } else if(btokens[0] == "SA1" || btokens[1] == "SA1") {  //SA1-* or BS-SA1-*
-    output += Memory{}.type("RAM").size(0x800).content("Internal").isVolatile().text();
+    game.memoryList.push_back(memory("RAM", 0x800, "Internal", "", "", "", false));
   }
 
   if(btokens.back() == "EPSONRTC") {
-    output += Memory{}.type("RTC").size(0x10).content("Time").manufacturer("Epson").text();
+    game.memoryList.push_back(memory("RTC", 0x10, "Time", "Epson"));
   } else if(btokens.back() == "SHARPRTC") {
-    output += Memory{}.type("RTC").size(0x10).content("Time").manufacturer("Sharp").text();
+    game.memoryList.push_back(memory("RTC", 0x10, "Time", "Sharp"));
   }
-
-  return output;
 }
 
 std::string SuperFamicom::region() const {
