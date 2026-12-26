@@ -196,10 +196,11 @@ unsigned System::serializeInit(unsigned stateVersion) {
 }
 
 void System::run() {
-  if(!runAhead) dsp.frame(false);
+  dsp.frame(false);
   cpu.main();
   frameEvent();
-  if(!runAhead) dsp.frame(true), audio.frame();
+  dsp.frame(true);
+  if(!runAhead) audio.frame();
 }
 
 void System::frameEvent() {
