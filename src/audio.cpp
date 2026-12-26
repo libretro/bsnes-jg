@@ -18,7 +18,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <cstdlib>
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -40,10 +40,6 @@ void Audio::setCallback(void *ptr, void (*cb)(const void*, size_t)) {
   audioFrame = cb;
 }
 
-void Audio::setSpf(unsigned spf) {
-  _spf = spf;
-}
-
 // Low to High
 void Audio::setQuality(unsigned rsqual) {
   _rsqual = 2 - rsqual;
@@ -57,11 +53,7 @@ Stream* Audio::createStream(double frequency) {
 }
 
 Stream::~Stream() {
-    srcstate = src_delete(srcstate);
-    srcstate = nullptr;
-    queue_in.clear();
-    queue_out.clear();
-    free(resamp_out);
+  src_delete(srcstate);
 }
 
 void Stream::reset(double freq_in) {
@@ -73,39 +65,40 @@ void Stream::reset(double freq_in) {
 
   src_reset(srcstate);
   setFrequency(freq_in, audio._frequency);
-  queue_in.reserve(audio._spf << 1);
-  queue_out.reserve(audio._spf << 1);
-  resamp_out = (float*)calloc((audio._spf << 1), sizeof(float));
 }
 
 void Stream::setFrequency(double freq_in, double freq_out) {
+  process(); // What is already waiting was sampled at the old frequency
   inputFrequency = freq_in;
   if (freq_out) {
     outputFrequency = freq_out;
   }
   srcdata.src_ratio = outputFrequency / inputFrequency;
-  spf_in = (unsigned)(inputFrequency / ((outputFrequency / audio._spf)));
-  if (spf_in & 1) --spf_in; // 2 channels means samples per frame must be even
+  src_set_ratio(srcstate, srcdata.src_ratio); // At once, not over a frame
 }
 
 void Stream::write(const int16_t samples[]) {
   queue_in.push_back(samples[0] / 32768.0f);
   queue_in.push_back(samples[1] / 32768.0f);
+}
 
-  if (queue_in.size() == spf_in) {
-    srcdata.data_in = queue_in.data();
-    srcdata.data_out = resamp_out;
-    srcdata.input_frames = spf_in >> 1;
-    srcdata.output_frames = audio._spf;
-    src_process(srcstate, &srcdata);
-    queue_in.clear();
+// Resample everything written since the last call, but for what is ahead
+void Stream::process() {
+  const size_t frames = (queue_in.size() - std::min(ahead, queue_in.size())) >> 1;
+  if (!frames) return;
 
-    for (int i = 0; i < srcdata.output_frames_gen << 1; ++i) {
-      queue_out.push_back(resamp_out[i]);
-    }
+  const size_t held = queue_out.size();
+  queue_out.resize(held + ((size_t(frames * srcdata.src_ratio) + 8) << 1));
 
-    audio.process();
-  }
+  srcdata.data_in = queue_in.data();
+  srcdata.data_out = queue_out.data() + held;
+  srcdata.input_frames = frames;
+  srcdata.output_frames = (queue_out.size() - held) >> 1;
+  src_process(srcstate, &srcdata);
+
+  queue_in.erase(queue_in.begin(),
+    queue_in.begin() + (srcdata.input_frames_used << 1));
+  queue_out.resize(held + (srcdata.output_frames_gen << 1));
 }
 
 Audio audio;
@@ -121,20 +114,33 @@ void Audio::reset() {
   _streams.clear();
 }
 
-void Audio::process() {
+// Called at the end of a video frame: pass on the audio it came with, mixed
+void Audio::frame() {
   for (Stream*& stream : _streams) {
-      if (stream->queue_out.size() < _spf) return;
+    stream->process();
   }
 
+  size_t samples = _streams.empty() ? 0 : _streams[0]->queue_out.size();
+
   for (Stream*& stream : _streams) {
-    for (unsigned i = 0; i < _spf; ++i) {
+    samples = std::min(samples, stream->queue_out.size());
+  }
+
+  // The streams may differ by a sample: what the shortest one has is output,
+  // and whatever another has beyond that leads its next frame
+  memset(buffer, 0, samples * sizeof(float));
+
+  for (Stream*& stream : _streams) {
+    for (size_t i = 0; i < samples; ++i) {
       buffer[i] += stream->queue_out[i];
     }
-    stream->queue_out.erase(stream->queue_out.begin(), stream->queue_out.begin() + _spf);
+    stream->queue_out.erase(stream->queue_out.begin(),
+      stream->queue_out.begin() + samples);
   }
 
-  audioFrame(udata, _spf);
-  memset(&buffer[0], 0.0, _spf * sizeof(float));
+  if (samples) {
+    audioFrame(udata, samples);
+  }
 }
 
 }

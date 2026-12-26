@@ -370,8 +370,7 @@ int main (int argc, char *argv[]) {
     Bsnes::setWriteCallback(nullptr, fileWrite);
     Bsnes::setLogCallback(nullptr, logCallback);
 
-    Bsnes::setAudioSpec({double(SAMPLERATE), (SAMPLERATE / FRAMERATE) << 1, 0,
-        inbuf, nullptr, &audioFrame});
+    Bsnes::setAudioSpec({double(SAMPLERATE), 0, inbuf, nullptr, &audioFrame});
     Bsnes::setVideoSpec({(uint32_t*)vbuf, nullptr, &videoFrame});
 
     if (!Bsnes::load())

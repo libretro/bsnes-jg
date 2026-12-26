@@ -38,12 +38,11 @@ struct Audio {
   void setFrequency(double);
   void setBuffer(float*);
   void setCallback(void*, void (*)(const void*, std::size_t));
-  void setSpf(unsigned);
   void setQuality(unsigned);
+  void frame();
 
 private:
   void (*audioFrame)(const void*, std::size_t);
-  void process();
 
   void *udata = nullptr;
 
@@ -51,7 +50,6 @@ private:
 
   double _frequency = 48000.0;
   unsigned _rsqual = SRC_SINC_FASTEST;
-  unsigned _spf = 0;
   float *buffer = nullptr;
 
   friend struct Stream;
@@ -62,6 +60,7 @@ struct Stream {
   void reset(double);
   void setFrequency(double, double);
   void write(const int16_t samples[]);
+  void process();
 
   template<typename... P> void sample(P&&... p) {
     int16_t samples[sizeof...(P)] = {std::forward<P>(p)...};
@@ -72,8 +71,7 @@ struct Stream {
   SRC_DATA srcdata;
   std::vector<float> queue_in;
   std::vector<float> queue_out;
-  float *resamp_out;
-  unsigned spf_in = 0;
+  std::size_t ahead = 0; // Samples at the end of queue_in from after this frame
 
 private:
   double inputFrequency;

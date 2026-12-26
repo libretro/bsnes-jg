@@ -172,7 +172,6 @@ unsigned Bsnes::getRegion() {
 
 void Bsnes::setAudioSpec(Audio::Spec spec) {
   SuperFamicom::audio.setFrequency(spec.freq);
-  SuperFamicom::audio.setSpf(spec.spf);
   SuperFamicom::audio.setQuality(spec.rsqual);
   SuperFamicom::audio.setBuffer(spec.buf);
   SuperFamicom::audio.setCallback(spec.ptr, spec.cb);
