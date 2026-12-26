@@ -40,6 +40,11 @@ namespace SuperFamicom {
 
 static Stream *stream;
 
+//SameBoy outputs a whole number of samples for a second of its own clock
+static double sampleRate(double frequency) {
+  return frequency * GB_get_sample_rate(&sameboy) / GB_get_clock_rate(&sameboy);
+}
+
 ICD icd;
 
 uint8_t& ICD::Packet::operator[](uint8_t address) {
@@ -235,7 +240,7 @@ void ICD::writeIO(unsigned addr, uint8_t data) {
     case 3: this->frequency = freq / 9; break;  //very slow
     }
 
-    stream->setFrequency(this->frequency / 128, 0);
+    stream->setFrequency(sampleRate(this->frequency), 0);
     r6003 = data;
     return;
   }
@@ -459,7 +464,7 @@ void ICD::unload() {
 void ICD::power(bool reset) {
   unsigned freq = clockFrequency() / 5;
   attach(Run, freq);
-  if(!reset) stream = audio.createStream(freq / 128);
+  if(!reset) stream = audio.createStream(sampleRate(freq));
 
   for(Packet& p : this->packet) p = {};
   packetSize = 0;
