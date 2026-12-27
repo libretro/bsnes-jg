@@ -47,7 +47,6 @@
 #include "function.hpp"
 #include "emulator.hpp"
 #include "heuristics.hpp"
-#include "markup.hpp"
 #include "settings.hpp"
 #include "sha256.hpp"
 #include "sufamiturbo.hpp"
@@ -1061,12 +1060,7 @@ void Cartridge::setRomBSMemory(std::vector<uint8_t>& data, std::string&) {
   slotBSMemory = {};
   slotBSMemory.prgrom = data;
 
-  std::stringstream dbfile;
-  if (openStreamCallback(udata_s, "BSMemory.bml", dbfile)) {
-    logger.log(Logger::DBG, "Loaded BSMemory.bml\n");
-  }
-
-  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), slotBSMemory)) {
+  if (!Game::bsMemory(sha256_digest(data.data(), data.size()), slotBSMemory)) {
     Heuristics::BSMemory(data).game(slotBSMemory);
   }
 }
@@ -1075,12 +1069,7 @@ void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string&) {
   slotSufamiTurboA = {};
   slotSufamiTurboA.prgrom = data;
 
-  std::stringstream dbfile;
-  if (openStreamCallback(udata_s, "SufamiTurbo.bml", dbfile)) {
-    logger.log(Logger::DBG, "Loaded SufamiTurbo.bml\n");
-  }
-
-  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), slotSufamiTurboA)) {
+  if (!Game::sufamiTurbo(sha256_digest(data.data(), data.size()), slotSufamiTurboA)) {
     Heuristics::SufamiTurbo(data).game(slotSufamiTurboA);
   }
 
@@ -1091,12 +1080,7 @@ void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data, std::string&) {
   slotSufamiTurboB = {};
   slotSufamiTurboB.prgrom = data;
 
-  std::stringstream dbfile;
-  if (openStreamCallback(udata_s, "SufamiTurbo.bml", dbfile)) {
-    logger.log(Logger::DBG, "Loaded SufamiTurbo.bml\n");
-  }
-
-  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), slotSufamiTurboB)) {
+  if (!Game::sufamiTurbo(sha256_digest(data.data(), data.size()), slotSufamiTurboB)) {
     Heuristics::SufamiTurbo(data).game(slotSufamiTurboB);
   }
 
@@ -1107,12 +1091,7 @@ void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string&) {
   Heuristics::SuperFamicom heuristics = Heuristics::SuperFamicom(data);
   game = {};
 
-  std::stringstream dbfile;
-  if (openStreamCallback(udata_s, "SuperFamicom.bml", dbfile)) {
-    logger.log(Logger::DBG, "Loaded SuperFamicom.bml\n");
-  }
-
-  if (!BML::game(dbfile, sha256_digest(data.data(), data.size()), game)) {
+  if (!Game::superFamicom(sha256_digest(data.data(), data.size()), game)) {
     heuristics.game(game);
   }
   else if (game.title.empty()) {

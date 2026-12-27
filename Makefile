@@ -115,6 +115,7 @@ CXXSRCS := deps/byuuML/byuuML.cpp \
 	src/emulator.cpp \
 	src/expansion/expansion.cpp \
 	src/expansion/satellaview.cpp \
+	src/games.cpp \
 	src/heuristics.cpp \
 	src/logger.cpp \
 	src/markup.cpp \

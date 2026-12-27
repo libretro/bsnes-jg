@@ -37,6 +37,11 @@ struct Game {
 
   bool memory(Game::Memory&, const Game::Memory&);
 
+  //fill in a game known by its sha256; false if it is not
+  static bool superFamicom(const std::string&, Game&);
+  static bool bsMemory(const std::string&, Game&);
+  static bool sufamiTurbo(const std::string&, Game&);
+
   struct Memory {
     explicit operator bool() const;
     std::string name() const;
