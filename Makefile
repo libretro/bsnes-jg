@@ -81,7 +81,6 @@ CSRCS := deps/gb/apu.c \
 	deps/snes_spc/spc_dsp.c
 
 CXXSRCS := src/audio.cpp \
-	src/boarddb.cpp \
 	src/bsmemory.cpp \
 	src/bsnes.cpp \
 	src/cartridge.cpp \
@@ -110,11 +109,11 @@ CXXSRCS := src/audio.cpp \
 	src/coprocessor/st0010.cpp \
 	src/coprocessor/superfx.cpp \
 	src/cpu.cpp \
+	src/database.cpp \
 	src/dsp.cpp \
 	src/emulator.cpp \
 	src/expansion/expansion.cpp \
 	src/expansion/satellaview.cpp \
-	src/gamedb.cpp \
 	src/heuristics.cpp \
 	src/logger.cpp \
 	src/memory.cpp \
