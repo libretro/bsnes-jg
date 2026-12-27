@@ -32,14 +32,13 @@ HEADERS := src/bsnes.hpp
 # Global symbols
 SYMBOLS := _ZN5Bsnes*
 
-override INSTALL_DATA := 1
+override INSTALL_DATA := 0
 override INSTALL_EXAMPLE := 1
 override INSTALL_SHARED := 1
 
 include $(SOURCEDIR)/version.h
 include $(SOURCEDIR)/mk/jg.mk
 
-CPPFLAGS_BIN := -DDATADIR="\"$(DATADIR)/jollygood/$(NAME)\""
 CPPFLAGS_GB := -DGB_INTERNAL -DGB_DISABLE_CHEATS -DGB_DISABLE_CHEAT_SEARCH \
 	-DGB_DISABLE_DEBUGGER -DGB_DISABLE_REWIND -D_GNU_SOURCE \
 	-DGB_VERSION=\"1.0.5\"
@@ -136,15 +135,6 @@ BINSRCS := $(EXAMPLE)/example.cpp
 JGSRCS := deps/snes_ntsc/snes_ntsc.c \
 	jg.cpp
 
-# Assets
-DATA_BASE := Database/BSMemory.bml \
-	Database/SufamiTurbo.bml \
-	Database/SuperFamicom.bml
-
-DATA := $(notdir $(DATA_BASE))
-DATA_TARGET := $(DATA:%=$(NAME)/%)
-DATA_BIN_TARGET := $(DATA:%=$(BIN_OUT)/%)
-
 override OBJS += $(OBJS_SAMPLERATE)
 
 ifneq ($(ENABLE_SHARED), 0)
@@ -157,7 +147,7 @@ BUILD_ICD = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS_ICD) $(INCLUDES))
 BUILD_GB = $(call COMPILE_C, $(FLAGS_GB) $(WARNINGS_GB) $(CPPFLAGS_GB))
 
 # Example commands
-BUILD_EXAMPLE = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS) $(CPPFLAGS_BIN) \
+BUILD_EXAMPLE = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS) \
 	$(INCLUDES_BIN))
 
 # Core commands
@@ -187,20 +177,6 @@ $(OBJDIR)/deps/snes_spc/%.o: $(DEPDIR)/snes_spc/%.c $(PREREQ)
 $(OBJDIR)/src/coprocessor/icd.o: $(SRCDIR)/coprocessor/icd.cpp $(PREREQ)
 	$(call COMPILE_INFO,$(BUILD_ICD))
 	@$(BUILD_ICD)
-
-# Data rules
-$(DATA_TARGET): $(DATA_BASE:%=$(SOURCEDIR)/%)
-	@mkdir -p $(NAME)
-	@cp $(subst $(NAME),$(SOURCEDIR)/Database,$@) $(NAME)/
-
-$(DATA_BIN_TARGET): $(DATA_BASE:%=$(SOURCEDIR)/%) $(BIN_OUT)/.tag
-	@cp $(subst $(BIN_OUT),$(SOURCEDIR)/Database,$@) $(BIN_OUT)
-
-install-data: all
-	@mkdir -p $(DESTDIR)$(DATADIR)/jollygood/$(NAME)
-	cp $(DATA_OUT)/BSMemory.bml $(DESTDIR)$(DATADIR)/jollygood/$(NAME)/
-	cp $(DATA_OUT)/SufamiTurbo.bml $(DESTDIR)$(DATADIR)/jollygood/$(NAME)/
-	cp $(DATA_OUT)/SuperFamicom.bml $(DESTDIR)$(DATADIR)/jollygood/$(NAME)/
 
 install-docs::
 	cp $(DEPDIR)/gb/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-gb
