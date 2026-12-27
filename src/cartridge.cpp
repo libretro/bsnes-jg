@@ -600,7 +600,9 @@ bool Cartridge::load() {
         else if (m.type == "RAM" && m.content == "Save") {
           has.SRAM = true;
           loadMemory(hitachidsp.ram, m);
-          saves.push_back({"save.ram", hitachidsp.ram.data(), hitachidsp.ram.size()});
+          if (hitachidsp.ram.size()) {
+            saves.push_back({"save.ram", hitachidsp.ram.data(), hitachidsp.ram.size()});
+          }
           loadMaps(m.maps, memfn(&HitachiDSP::readRAM, &hitachidsp), memfn(&HitachiDSP::writeRAM, &hitachidsp));
         }
         else if (m.type == "RAM" && m.content == "Data" && m.architecture == "HG51BS169") {
@@ -1150,11 +1152,6 @@ void Cartridge::unload() {
 void Cartridge::setOpenFileCallback(void* ptr, bool (*cb)(void*, std::string, std::vector<uint8_t>&)) {
   openFileCallback = cb;
   udata_v = ptr;
-}
-
-void Cartridge::setOpenStreamCallback(void *ptr, bool (*cb)(void*, std::string, std::stringstream&)) {
-  openStreamCallback = cb;
-  udata_s = ptr;
 }
 
 void Cartridge::setRomCallback(void *ptr, bool (*cb)(void*, unsigned)) {

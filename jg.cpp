@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
-#include <sstream>
 
 #include <jg/jg.h>
 #include <jg/jg_snes.h>
@@ -462,20 +461,6 @@ static bool fileOpenV(void*, std::string name, std::vector<uint8_t>& v) {
     return true;
 }
 
-static bool fileOpenS(void*, std::string name, std::stringstream& ss) {
-    std::string path = std::string(pathinfo.core) + "/" + name;
-    std::ifstream stream(path, std::ios::in | std::ios::binary);
-
-    if (!stream.is_open()) {
-        jg_cb_log(JG_LOG_ERR, "Failed to load file: %s\n", path.c_str());
-    }
-
-    ss << stream.rdbuf();
-    stream.close();
-
-    return true;
-}
-
 static bool fileOpenMsu(void*, std::string name, std::istream **is) {
     std::string path = superFamicom.location;
 
@@ -846,7 +831,6 @@ void jg_set_cb_rumble(jg_cb_rumble_t func) {
 int jg_init(void) {
     // Set callbacks
     Bsnes::setOpenFileCallback(nullptr, fileOpenV);
-    Bsnes::setOpenStreamCallback(nullptr, fileOpenS);
     Bsnes::setOpenMsuCallback(nullptr, fileOpenMsu);
     Bsnes::setLogCallback(nullptr, logCallback);
     Bsnes::setRomLoadCallback(nullptr, loadRom);
