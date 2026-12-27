@@ -34,6 +34,7 @@ struct Cartridge {
   unsigned pathID() const;
   std::string region() const;
   std::string headerTitle() const;
+  Game::Input input() const;
 
   bool load();
   void save();
@@ -51,6 +52,7 @@ struct Cartridge {
   void setRegion(std::string);
 
   void setRomBSMemory(std::vector<uint8_t>&, std::string&);
+  void setRomGameBoy(const uint8_t*, size_t);
   void setRomSufamiTurboA(std::vector<uint8_t>&, std::string&);
   void setRomSufamiTurboB(std::vector<uint8_t>&, std::string&);
   void setRomSuperFamicom(std::vector<uint8_t>&, std::string&);

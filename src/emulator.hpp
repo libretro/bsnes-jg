@@ -39,6 +39,7 @@ struct Game {
 
   //fill in a game known by its sha256; false if it is not
   static bool superFamicom(const std::string&, Game&);
+  static bool knownInput(const std::string&, Game&);
   static bool bsMemory(const std::string&, Game&);
   static bool sufamiTurbo(const std::string&, Game&);
 
@@ -68,6 +69,14 @@ struct Game {
   std::vector<uint8_t> exprom;
   std::vector<Game::Memory> memoryList;
   std::vector<Game::Oscillator> oscillatorList;
+
+  //how the game is known to be played; zero where nothing is known
+  struct Input {
+    unsigned device[2] = {0, 0};  //ID::Device in each controller port
+    unsigned players = 0;         //through a multitap
+    int x = 0;                    //pixels to add to a light gun's aim
+    int y = 0;
+  } input;
 };
 
 //what is on a cartridge's circuit board, and where each part is on the bus

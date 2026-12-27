@@ -97,6 +97,11 @@ bool Bsnes::getRtcPresent() {
   return (SuperFamicom::cartridge.has.EpsonRTC || SuperFamicom::cartridge.has.SharpRTC);
 }
 
+Bsnes::Input::Hint Bsnes::getInputHint() {
+  const SuperFamicom::Game::Input input = SuperFamicom::cartridge.input();
+  return {{input.device[0], input.device[1]}, input.players, input.x, input.y};
+}
+
 std::pair<void*, unsigned> Bsnes::getMemoryRaw(unsigned type) {
   switch (type) {
     default: case Memory::CartRAM:
@@ -266,7 +271,7 @@ void Bsnes::setRomBSMemory(std::vector<uint8_t>& data, std::string& loc) {
 }
 
 void Bsnes::setRomGB(const uint8_t *data, size_t size) {
-  SuperFamicom::icd.setRom(data, size);
+  SuperFamicom::cartridge.setRomGameBoy(data, size);
 }
 
 void Bsnes::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string& loc) {
