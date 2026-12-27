@@ -189,12 +189,7 @@ bool Cartridge::loadBoard(std::string node) {
   if (node.find("EA-") == 0) node.replace(0, 3, "SHVC-");
   if (node.find("WEI-") == 0) node.replace(0, 4, "SHVC-");
 
-  std::stringstream boardsfile;
-  if (openStreamCallback(udata_s, "boards.bml", boardsfile)) {
-    return BML::board(boardsfile.str(), node, board);
-  }
-
-  return false;
+  return Board::find(node, board);
 }
 
 template<typename T>  //T = ReadableMemory, WritableMemory
@@ -822,6 +817,14 @@ bool Cartridge::load() {
           loadMemory(obc1.ram, m, true);
         }
       }
+    }
+  }
+
+  //a slot behind a processor: the MCC has loaded its own already, and it is
+  //loaded once more here, as it always has been
+  for (const Board::Processor& p : board.processors) {
+    for (const Board::Slot& slot : p.mcu.slots) {
+      if (slot.type == "BSMemory") loadBSMemory(slot);
     }
   }
 

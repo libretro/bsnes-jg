@@ -82,6 +82,7 @@ CSRCS := deps/gb/apu.c \
 
 CXXSRCS := deps/byuuML/byuuML.cpp \
 	src/audio.cpp \
+	src/boards.cpp \
 	src/bsmemory.cpp \
 	src/bsnes.cpp \
 	src/cartridge.cpp \
