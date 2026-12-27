@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <sstream>
 
 #include <samplerate.h>
 

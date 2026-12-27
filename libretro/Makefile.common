@@ -66,7 +66,6 @@ SOURCES_CXX := \
 	$(CORE_DIR)/src/emulator.cpp \
 	$(CORE_DIR)/src/expansion/expansion.cpp \
 	$(CORE_DIR)/src/expansion/satellaview.cpp \
-	$(CORE_DIR)/src/heuristics.cpp \
 	$(CORE_DIR)/src/logger.cpp \
 	$(CORE_DIR)/src/memory.cpp \
 	$(CORE_DIR)/src/ppu.cpp \
