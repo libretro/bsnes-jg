@@ -1,6 +1,6 @@
 INCFLAGS := -I$(CORE_DIR)/deps -I$(CORE_DIR)/deps/libsamplerate \
 	-I$(CORE_DIR)/deps/gb -I$(CORE_DIR)/deps/snes_spc \
-	-I$(CORE_DIR)/deps/byuuML -I$(CORE_DIR)/src -I$(CORE_DIR)/libretro
+	-I$(CORE_DIR)/src -I$(CORE_DIR)/libretro
 
 ifeq ($(platform),unix)
 LIBS += -lm
@@ -32,9 +32,8 @@ SOURCES_C := \
 
 SOURCES_CXX := \
 	$(CORE_DIR)/libretro/libretro.cpp \
-	$(CORE_DIR)/deps/byuuML/byuuML.cpp \
 	$(CORE_DIR)/src/audio.cpp \
-	$(CORE_DIR)/src/boards.cpp \
+	$(CORE_DIR)/src/boarddb.cpp \
 	$(CORE_DIR)/src/bsmemory.cpp \
 	$(CORE_DIR)/src/bsnes.cpp \
 	$(CORE_DIR)/src/cartridge.cpp \
@@ -67,9 +66,9 @@ SOURCES_CXX := \
 	$(CORE_DIR)/src/emulator.cpp \
 	$(CORE_DIR)/src/expansion/expansion.cpp \
 	$(CORE_DIR)/src/expansion/satellaview.cpp \
+	$(CORE_DIR)/src/gamedb.cpp \
 	$(CORE_DIR)/src/heuristics.cpp \
 	$(CORE_DIR)/src/logger.cpp \
-	$(CORE_DIR)/src/markup.cpp \
 	$(CORE_DIR)/src/memory.cpp \
 	$(CORE_DIR)/src/ppu.cpp \
 	$(CORE_DIR)/src/processor/arm7tdmi.cpp \

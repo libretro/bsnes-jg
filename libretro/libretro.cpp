@@ -28,11 +28,6 @@
 #include "libretro.h"
 #include "libretro_core_options.h"
 
-// BML raw strings
-#include "BSMemory_bml.hpp"
-#include "SuperFamicom_bml.hpp"
-#include "SufamiTurbo_bml.hpp"
-
 #if defined(_WIN32)
    static const char pss = '\\';
 #else
@@ -447,16 +442,6 @@ static void check_variables(bool first_run) {
     environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &avinfo);
 }
 
-static bool fileOpenS(void*, std::string name, std::stringstream& ss) {
-    if (name == "SuperFamicom.bml")
-        ss << SuperFamicom_bml;
-    else if (name == "SufamiTurbo.bml")
-        ss << SufamiTurbo_bml;
-    else if (name == "BSMemory.bml")
-        ss << BSMemory_bml;
-    return true;
-}
-
 static bool fileOpenV(void*, std::string name, std::vector<uint8_t>& v) {
     std::string path;
     bool required = false;
@@ -831,7 +816,6 @@ void retro_init(void) {
 
     // Set callbacks
     Bsnes::setOpenFileCallback(nullptr, fileOpenV);
-    Bsnes::setOpenStreamCallback(nullptr, fileOpenS);
     Bsnes::setOpenMsuCallback(nullptr, fileOpenMsu);
     Bsnes::setLogCallback(nullptr, logCallback);
     Bsnes::setRomLoadCallback(nullptr, loadRom);
