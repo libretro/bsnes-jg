@@ -5368,6 +5368,12 @@ const struct {
   {"4f3a8912f403c85d1f7c20d0b85c30f1baf47a3b92a93ccb70315340c62085d2", {None, Multitap}, 4, 0, 0},  //Zero 4 Champ RR (Japan) (Rev 1)
   {"cf1f37f2c26df5e6898f53fee65bef8b981f9bd36442a3b777f1f067dc027b6b", {None, Multitap}, 4, 0, 0},  //Zero 4 Champ RR (Japan)
   {"e1d49d3752d120533591b2f7b6d3261e47ee93307466a8a377c2ed550eeb304c", {None, Multitap}, 4, 0, 0},  //Zero 4 Champ RR-Z (Japan)
+  {"85f6b7b2eb182f53b00ac3e9e4a86ef8f7496550a0b2f64573ab61f670e30245", {None, Multitap}, 4, 0, 0},  //Bomberman Collection (Japan) (SGB Enhanced)
+  {"6d5de1b94660ab41ae82e4130ddb3df44761579a30c7161615a58b2380b20364", {None, Multitap}, 4, 0, 0},  //Bomberman GB (Japan) (SGB Enhanced)
+  {"16d6a4650566ede0ec9e3e23a85544737faab4154d6381668e8547047340eee6", {None, Multitap}, 4, 0, 0},  //Bomberman GB (USA, Europe) (SGB Enhanced)
+  {"ff5570b2eceea90f9173486779df14b4008910005a10ce935dab20771a3f02ec", {None, Multitap}, 4, 0, 0},  //Bomberman GB 2 (Japan) (SGB Enhanced)
+  {"718d721890896b348036b6ff20e7411832c8f8a08a359808f02590dda95955e2", {None, Multitap}, 4, 0, 0},  //Jinsei Game (Japan) (SGB Enhanced)
+  {"1af2d4b29552fb2cf141955e1d77f8dd99e856b1f04fbff5240d5a1c3c2c41bf", {None, Multitap}, 4, 0, 0},  //Wario Blast Featuring Bomberman! (USA, Europe) (SGB Enhanced)
 
   //Super Scope
 
