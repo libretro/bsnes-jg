@@ -34,6 +34,7 @@ struct Cartridge {
   unsigned pathID() const;
   std::string region() const;
   std::string headerTitle() const;
+  Game::Input input() const;
 
   bool load();
   void save();

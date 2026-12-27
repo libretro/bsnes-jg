@@ -97,6 +97,11 @@ bool Bsnes::getRtcPresent() {
   return (SuperFamicom::cartridge.has.EpsonRTC || SuperFamicom::cartridge.has.SharpRTC);
 }
 
+Bsnes::Input::Hint Bsnes::getInputHint() {
+  const SuperFamicom::Game::Input input = SuperFamicom::cartridge.input();
+  return {{input.device[0], input.device[1]}, input.players, input.x, input.y};
+}
+
 std::pair<void*, unsigned> Bsnes::getMemoryRaw(unsigned type) {
   switch (type) {
     default: case Memory::CartRAM:

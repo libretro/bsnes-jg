@@ -95,6 +95,16 @@ namespace Bsnes {
       void *ptr;                                    /**< User data passed to callback */
       int (*cb)(const void*, unsigned, unsigned);   /**< Input poll callback */
     } Spec;
+
+    /**
+     * Input Hints - How the loaded game is known to be played
+     */
+    typedef struct _Hint {
+      unsigned device[2];   /**< Input::Device type for each Control Port, Unconnected if not known */
+      unsigned players;     /**< Players supported through a Multitap, 0 if not known */
+      int x;                /**< Light gun: pixels to add to the horizontal aim */
+      int y;                /**< Light gun: pixels to add to the vertical aim */
+    } Hint;
   }
 
   namespace GameType {
@@ -218,6 +228,13 @@ namespace Bsnes {
    * @return Loaded content contains a Real-time Clock
    */
   bool getRtcPresent();
+
+  /**
+   * Get what is known of how the loaded game is played, so that suitable
+   * input devices may be chosen. Valid once the game has been loaded.
+   * @return Input hints, all zero for a game nothing is known about
+   */
+  Input::Hint getInputHint();
 
   /**
    * Retrieve pointer to and size of raw data

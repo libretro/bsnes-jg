@@ -180,6 +180,7 @@ static std::string firmware() {
 unsigned Cartridge::pathID() const { return information.pathID; }
 std::string Cartridge::region() const { return information.region; }
 std::string Cartridge::headerTitle() const { return game.title; }
+Game::Input Cartridge::input() const { return game.input; }
 
 bool Cartridge::loadBoard(std::string node) {
   if (node.find("SNSP-") == 0) node.replace(0, 5, "SHVC-");
@@ -1091,7 +1092,8 @@ void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string&) {
   Heuristics::SuperFamicom heuristics = Heuristics::SuperFamicom(data);
   game = {};
 
-  if (!Game::superFamicom(sha256_digest(data.data(), data.size()), game)) {
+  const std::string sha256 = sha256_digest(data.data(), data.size());
+  if (!Game::superFamicom(sha256, game)) {
     heuristics.game(game);
   }
   else if (game.title.empty()) {
@@ -1099,6 +1101,8 @@ void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string&) {
     //is needed for internal core overrides
     game.title = heuristics.title();
   }
+
+  Game::superFamicomInput(sha256, game);
 
   if (heuristics.title() == "Satellaview BS-X" && data.size() >= 0x100000) {
     //BS-X: Sore wa Namae o Nusumareta Machi no Monogatari (JPN) (1.1)
