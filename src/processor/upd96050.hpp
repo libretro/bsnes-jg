@@ -90,9 +90,9 @@ struct uPD96050 {
     void serialize(serializer&);
 
     uint16_t stack[16];        //LIFO
-    uint16_t pc;               //program counter // used to be VariadicNatural
-    uint16_t rp;               //ROM pointer // used to be VariadicNatural
-    uint16_t dp;               //data pointer // used to be VariadicNatural
+    uint16_t pc;               //program counter
+    uint16_t rp;               //ROM pointer
+    uint16_t dp;               //data pointer
     uint8_t sp;                //stack pointer
     uint16_t si;               //serial input
     uint16_t so;               //serial output
@@ -112,6 +112,13 @@ struct uPD96050 {
     Flag a;
     Flag b;
   } flags;
+
+  //the bits the program counter and the two pointers have on this chip
+  struct Width {
+    uint16_t pc;
+    uint16_t rp;
+    uint16_t dp;
+  } width;
 };
 
 uPD96050::Flag::operator unsigned() const {
