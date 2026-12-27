@@ -1154,11 +1154,6 @@ void Cartridge::setOpenFileCallback(void* ptr, bool (*cb)(void*, std::string, st
   udata_v = ptr;
 }
 
-void Cartridge::setOpenStreamCallback(void *ptr, bool (*cb)(void*, std::string, std::stringstream&)) {
-  openStreamCallback = cb;
-  udata_s = ptr;
-}
-
 void Cartridge::setRomCallback(void *ptr, bool (*cb)(void*, unsigned)) {
   romCallback = cb;
   udata_rom = ptr;

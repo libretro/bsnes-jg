@@ -240,10 +240,6 @@ void Bsnes::setLogCallback(void *ptr, void (*cb)(void*, int, std::string&)) {
   logger.setCallback(ptr, cb);
 }
 
-void Bsnes::setOpenStreamCallback(void *ptr, bool (*cb)(void*, std::string, std::stringstream&)) {
-  SuperFamicom::cartridge.setOpenStreamCallback(ptr, cb);
-}
-
 void Bsnes::setOpenFileCallback(void *ptr, bool (*cb)(void*, std::string, std::vector<uint8_t>&)) {
   SuperFamicom::cartridge.setOpenFileCallback(ptr, cb);
   SuperFamicom::icd.setOpenFileCallback(ptr, cb);

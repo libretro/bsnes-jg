@@ -21,7 +21,7 @@
 #pragma once
 
 #include <cstdint>
-#include <sstream>
+#include <istream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -315,14 +315,6 @@ namespace Bsnes {
    */
   void setOpenFileCallback(void *ptr, bool (*cb)(void*, std::string,
     std::vector<uint8_t>&));
-
-  /**
-   * Set the callback for opening files as a std::stringstream
-   * @param ptr User data passed to the callback
-   * @param cb Callback for opening files as a std::stringstream
-   */
-  void setOpenStreamCallback(void *ptr, bool (*cb)(void*, std::string,
-    std::stringstream&));
 
   /**
    * Set the callback for opening MSU-1 related files as a std::ifstream
