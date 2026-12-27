@@ -114,7 +114,6 @@ CXXSRCS := src/audio.cpp \
 	src/emulator.cpp \
 	src/expansion/expansion.cpp \
 	src/expansion/satellaview.cpp \
-	src/heuristics.cpp \
 	src/logger.cpp \
 	src/memory.cpp \
 	src/ppu.cpp \
