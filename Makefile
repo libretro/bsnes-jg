@@ -80,9 +80,8 @@ CSRCS := deps/gb/apu.c \
 	deps/gb/workboy.c \
 	deps/snes_spc/spc_dsp.c
 
-CXXSRCS := deps/byuuML/byuuML.cpp \
-	src/audio.cpp \
-	src/boards.cpp \
+CXXSRCS := src/audio.cpp \
+	src/boarddb.cpp \
 	src/bsmemory.cpp \
 	src/bsnes.cpp \
 	src/cartridge.cpp \
@@ -115,9 +114,9 @@ CXXSRCS := deps/byuuML/byuuML.cpp \
 	src/emulator.cpp \
 	src/expansion/expansion.cpp \
 	src/expansion/satellaview.cpp \
+	src/gamedb.cpp \
 	src/heuristics.cpp \
 	src/logger.cpp \
-	src/markup.cpp \
 	src/memory.cpp \
 	src/ppu.cpp \
 	src/processor/arm7tdmi.cpp \
@@ -155,7 +154,6 @@ ifneq ($(ENABLE_SHARED), 0)
 endif
 
 # Dependency commands
-BUILD_BML = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS))
 BUILD_C99 = $(call COMPILE_C, $(FLAGS_C99) $(WARNINGS_C))
 BUILD_ICD = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS_ICD) $(INCLUDES))
 BUILD_GB = $(call COMPILE_C, $(FLAGS_GB) $(WARNINGS_GB) $(CPPFLAGS_GB))
@@ -171,11 +169,6 @@ BUILD_MAIN = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS) $(INCLUDES))
 .PHONY: $(PHONY)
 
 all: $(TARGET)
-
-# byuuML rules
-$(OBJDIR)/deps/byuuML/%.o: $(DEPDIR)/byuuML/%.$(EXT) $(PREREQ)
-	$(call COMPILE_INFO,$(BUILD_BML))
-	@$(BUILD_BML)
 
 # Game Boy rules
 $(OBJDIR)/deps/gb/%.o: $(DEPDIR)/gb/%.c $(PREREQ)
@@ -212,7 +205,6 @@ install-data: all
 	cp $(DATA_OUT)/SuperFamicom.bml $(DESTDIR)$(DATADIR)/jollygood/$(NAME)/
 
 install-docs::
-	cp $(DEPDIR)/byuuML/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-byuuML
 	cp $(DEPDIR)/gb/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-gb
 	cp $(DEPDIR)/snes_ntsc/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-ntsc
 	cp $(DEPDIR)/snes_spc/LICENSE $(DESTDIR)$(DOCDIR)/LICENSE-spc
