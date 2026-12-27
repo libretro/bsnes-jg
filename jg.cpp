@@ -32,7 +32,6 @@
 #include "bsnes.hpp"
 #include "deps/snes_ntsc/snes_ntsc.h"
 
-#include "gamedb.hpp"
 #include "version.h"
 
 #define SAMPLERATE 48000
@@ -700,41 +699,19 @@ static void inputSetup(void) {
         unsigned(settings_bsnes[PORT2].val)
     };
 
-    // Autodetect Mouse
-    for (size_t i = 0; i < db_mouse_games.size(); ++i) {
-        if ((std::string)gameinfo.md5 == db_mouse_games[i]) {
-            port[0] = port[0] ? port[0] : 2;
-            break;
-        }
+    // Where a port is set to Auto, use what the core knows of the game
+    const Bsnes::Input::Hint hint = Bsnes::getInputHint();
+
+    for (unsigned i = 0; i < 2; ++i)
+        port[i] = port[i] ? port[i] : hint.device[i];
+
+    if (hint.players) {
+        multitap = hint.players;
+        numplugged = multitap;
     }
 
-    // Autodetect Multitap
-    for (size_t i = 0; i < db_multitap_games.size(); ++i) {
-        if ((std::string)gameinfo.md5 == db_multitap_games[i].md5) {
-            multitap = db_multitap_games[i].players;
-            numplugged = multitap;
-            port[1] = port[1] ? port[1] : 3;
-            break;
-        }
-    }
-
-    // Autodetect Super Scope
-    for (size_t i = 0; i < db_superscope_games.size(); ++i) {
-        if ((std::string)gameinfo.md5 == db_superscope_games[i].md5) {
-            port[1] = port[1] ? port[1] : 4;
-            ss_offset_x = db_superscope_games[i].x;
-            ss_offset_y = db_superscope_games[i].y;
-            break;
-        }
-    }
-
-    // Autodetect Justifier
-    for (size_t i = 0; i < db_justifier_games.size(); ++i) {
-        if ((std::string)gameinfo.md5 == db_justifier_games[i]) {
-            port[1] = port[1] ? port[1] : 5;
-            break;
-        }
-    }
+    ss_offset_x = hint.x;
+    ss_offset_y = hint.y;
 
     for (int i = 0; i < NUMINPUTS; ++i)
         inputinfo[i] = jg_snes_inputinfo(i, JG_SNES_UNCONNECTED);
