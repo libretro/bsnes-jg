@@ -23,7 +23,6 @@
 
 namespace BML {
 
-bool board(const std::string&, const std::string&, SuperFamicom::Board&);
 bool game(std::istream&, const std::string&, SuperFamicom::Game&);
 
 }

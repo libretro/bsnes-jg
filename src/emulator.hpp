@@ -108,9 +108,12 @@ struct Board {
 
   std::vector<Memory> memory;
   std::vector<Processor> processors;
-  std::vector<Slot> slots;  //every slot, including those behind a processor
+  std::vector<Slot> slots;  //on the board itself; see Processor::mcu for the rest
   std::vector<RTC> rtc;
   bool dip = false;
+
+  //the board of this name, whether printed on it or given by the heuristics
+  static bool find(const std::string&, Board&);
 };
 
 }

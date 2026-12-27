@@ -82,6 +82,7 @@ CSRCS := deps/gb/apu.c \
 
 CXXSRCS := deps/byuuML/byuuML.cpp \
 	src/audio.cpp \
+	src/boards.cpp \
 	src/bsmemory.cpp \
 	src/bsnes.cpp \
 	src/cartridge.cpp \
@@ -139,8 +140,7 @@ JGSRCS := deps/snes_ntsc/snes_ntsc.c \
 	jg.cpp
 
 # Assets
-DATA_BASE := Database/boards.bml \
-	Database/BSMemory.bml \
+DATA_BASE := Database/BSMemory.bml \
 	Database/SufamiTurbo.bml \
 	Database/SuperFamicom.bml
 
@@ -207,7 +207,6 @@ $(DATA_BIN_TARGET): $(DATA_BASE:%=$(SOURCEDIR)/%) $(BIN_OUT)/.tag
 
 install-data: all
 	@mkdir -p $(DESTDIR)$(DATADIR)/jollygood/$(NAME)
-	cp $(DATA_OUT)/boards.bml $(DESTDIR)$(DATADIR)/jollygood/$(NAME)/
 	cp $(DATA_OUT)/BSMemory.bml $(DESTDIR)$(DATADIR)/jollygood/$(NAME)/
 	cp $(DATA_OUT)/SufamiTurbo.bml $(DESTDIR)$(DATADIR)/jollygood/$(NAME)/
 	cp $(DATA_OUT)/SuperFamicom.bml $(DESTDIR)$(DATADIR)/jollygood/$(NAME)/

@@ -25,13 +25,19 @@
 namespace Processor {
 
 void uPD96050::exec() {
-  uint32_t opcode = programROM[regs.pc++] & 0xffffff;
+  uint32_t opcode = programROM[regs.pc] & 0xffffff;
+  regs.pc = (regs.pc + 1) & width.pc;
   switch(opcode >> 22) {
   case 0: execOP(opcode); break;
   case 1: execRT(opcode); break;
   case 2: execJP(opcode); break;
   case 3: execLD(opcode); break;
   }
+
+  //an instruction can load all 16 bits; the registers keep what they have room for
+  regs.pc &= width.pc;
+  regs.rp &= width.rp;
+  regs.dp &= width.dp;
 
   int32_t result = (int32_t)regs.k * regs.l;  //sign + 30-bit result
   regs.m = result >> 15;  //store sign + top 15-bits
@@ -350,6 +356,9 @@ void uPD96050::writeDP(uint16_t addr, uint8_t data) {
 void uPD96050::serialize(serializer& s) {
   s.array(dataRAM);
   regs.serialize(s);
+  regs.pc &= width.pc;  //states from before the registers were kept to their width
+  regs.rp &= width.rp;
+  regs.dp &= width.dp;
   flags.a.serialize(s);
   flags.b.serialize(s);
 }
@@ -400,18 +409,13 @@ void uPD96050::Registers::serialize(serializer& s) {
 }
 
 void uPD96050::power() {
-  // Take a very close look at this when fixing NEC DSP LLE support
-  /*if(revision == Revision::uPD7725) {
-    regs.pc.resize(11);
-    regs.rp.resize(10);
-    regs.dp.resize( 8);
+  if(revision == Revision::uPD7725) {
+    width = {0x07ff, 0x03ff, 0x00ff};  //11, 10 and 8 bits
   }
 
   if(revision == Revision::uPD96050) {
-    regs.pc.resize(14);
-    regs.rp.resize(11);
-    regs.dp.resize(11);
-  }*/
+    width = {0x3fff, 0x07ff, 0x07ff};  //14, 11 and 11 bits
+  }
 
   for(unsigned n = 0; n < 16; ++n) regs.stack[n] = 0x0000;
   regs.pc = 0x0000;
