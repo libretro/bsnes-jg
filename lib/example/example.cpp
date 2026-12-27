@@ -57,9 +57,6 @@ static std::vector<uint8_t> game;
 static std::string gamepath = "";
 static std::string gamename = "";
 
-// Data path for BML assets
-static std::string datapath = "";
-
 // Keep track of whether the emulator should be running or not
 static int running = 1;
 
@@ -134,21 +131,6 @@ static void input_handler(SDL_Event& event) {
 static void logCallback(void*, int level, std::string& text) {
     if (level)
         fprintf(stderr, "%s\n", text.c_str());
-}
-
-static bool fileOpenS(void*, std::string name, std::stringstream& ss) {
-    std::string path = datapath + "/" + name;
-    std::ifstream filestream(path, std::ios::in | std::ios::binary);
-
-    if (!filestream.is_open()) {
-        fprintf(stderr, "Failed to load file: %s\n", path.c_str());
-        return false;
-    }
-
-    ss << filestream.rdbuf();
-    filestream.close();
-
-    return true;
 }
 
 static bool fileOpenV(void*, std::string name, std::vector<uint8_t>& v) {
@@ -268,10 +250,6 @@ int main (int argc, char *argv[]) {
         exit(1);
     }
 
-    // Find the relative path to the executable
-    std::string relpath = argv[0];
-    relpath = relpath.substr(0, relpath.find_last_of('/'));
-
     // Load the uncompressed game data into memory
     std::ifstream filestream(argv[1], std::ios::in | std::ios::binary);
     if (!filestream.is_open()) {
@@ -286,24 +264,6 @@ int main (int argc, char *argv[]) {
     gamepath = argv[1];
     gamename = gamepath.substr(gamepath.find_last_of('/') + 1);
     gamename = gamename.substr(0, gamename.find_last_of('.'));
-
-    // Set data path for BML assets
-    std::ifstream bmlstream(relpath + "/SuperFamicom.bml");
-    if (bmlstream.is_open()) {
-        datapath = relpath;
-    }
-    else {
-        datapath = DATADIR;
-        bmlstream = std::ifstream(datapath + "/SuperFamicom.bml");
-    }
-
-    if (bmlstream.is_open()) {
-        bmlstream.close();
-    }
-    else {
-        fprintf(stderr, "Failed to deduce BML asset location\n");
-        return 1;
-    }
 
     // Allow joystick input when the window is not focused
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -364,7 +324,6 @@ int main (int argc, char *argv[]) {
 
     // Set up the emulator
     Bsnes::setOpenFileCallback(nullptr, fileOpenV);
-    Bsnes::setOpenStreamCallback(nullptr, fileOpenS);
     Bsnes::setOpenMsuCallback(nullptr, fileOpenMsu);
     Bsnes::setRomLoadCallback(nullptr, loadRom);
     Bsnes::setWriteCallback(nullptr, fileWrite);
