@@ -29,7 +29,6 @@
 #include "libretro_core_options.h"
 
 // BML raw strings
-#include "boards_bml.hpp"
 #include "BSMemory_bml.hpp"
 #include "SuperFamicom_bml.hpp"
 #include "SufamiTurbo_bml.hpp"
@@ -449,9 +448,7 @@ static void check_variables(bool first_run) {
 }
 
 static bool fileOpenS(void*, std::string name, std::stringstream& ss) {
-    if (name == "boards.bml")
-        ss << boards_bml;
-    else if (name == "SuperFamicom.bml")
+    if (name == "SuperFamicom.bml")
         ss << SuperFamicom_bml;
     else if (name == "SufamiTurbo.bml")
         ss << SufamiTurbo_bml;

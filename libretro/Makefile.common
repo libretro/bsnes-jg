@@ -34,6 +34,7 @@ SOURCES_CXX := \
 	$(CORE_DIR)/libretro/libretro.cpp \
 	$(CORE_DIR)/deps/byuuML/byuuML.cpp \
 	$(CORE_DIR)/src/audio.cpp \
+	$(CORE_DIR)/src/boards.cpp \
 	$(CORE_DIR)/src/bsmemory.cpp \
 	$(CORE_DIR)/src/bsnes.cpp \
 	$(CORE_DIR)/src/cartridge.cpp \
