@@ -271,7 +271,7 @@ void Bsnes::setRomBSMemory(std::vector<uint8_t>& data, std::string& loc) {
 }
 
 void Bsnes::setRomGB(const uint8_t *data, size_t size) {
-  SuperFamicom::icd.setRom(data, size);
+  SuperFamicom::cartridge.setRomGameBoy(data, size);
 }
 
 void Bsnes::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string& loc) {

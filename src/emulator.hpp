@@ -39,7 +39,7 @@ struct Game {
 
   //fill in a game known by its sha256; false if it is not
   static bool superFamicom(const std::string&, Game&);
-  static bool superFamicomInput(const std::string&, Game&);
+  static bool knownInput(const std::string&, Game&);
   static bool bsMemory(const std::string&, Game&);
   static bool sufamiTurbo(const std::string&, Game&);
 

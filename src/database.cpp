@@ -4978,7 +4978,8 @@ const struct {
 
 //How games are known to be played: what goes in each controller port, how
 //many can play through a multitap, and where a light gun's aim is off by a
-//number of pixels. Most of these games are not among the cartridges above.
+//number of pixels. Most of these games are not among the cartridges above,
+//and a Game Boy cartridge played through the Super Game Boy may be listed.
 enum : uint8_t {
   None = ID::Device::None,
   Mouse = ID::Device::Mouse,
@@ -5440,7 +5441,7 @@ bool Game::superFamicom(const std::string& sha256, Game& game) {
   return true;
 }
 
-bool Game::superFamicomInput(const std::string& sha256, Game& game) {
+bool Game::knownInput(const std::string& sha256, Game& game) {
   for (const auto& entry : inputs) {
     if (sha256 != entry.sha256) continue;
 
