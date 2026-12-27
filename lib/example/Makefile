@@ -15,14 +15,12 @@ NAME = bsnes-example
 BML = BSMemory.bml \
 	CheatCodes.bml \
 	SufamiTurbo.bml \
-	SuperFamicom.bml \
-	boards.bml
+	SuperFamicom.bml
 
 BML_SOURCES = ../../Database/BSMemory.bml \
 	../../Database/CheatCodes.bml \
 	../../Database/SufamiTurbo.bml \
-	../../Database/SuperFamicom.bml \
-	../../Database/boards.bml
+	../../Database/SuperFamicom.bml
 
 FLAGS = -std=c++11 -Wall -Wextra -Wshadow -pedantic
 

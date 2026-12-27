@@ -288,13 +288,13 @@ int main (int argc, char *argv[]) {
     gamename = gamename.substr(0, gamename.find_last_of('.'));
 
     // Set data path for BML assets
-    std::ifstream bmlstream(relpath + "/boards.bml");
+    std::ifstream bmlstream(relpath + "/SuperFamicom.bml");
     if (bmlstream.is_open()) {
         datapath = relpath;
     }
     else {
         datapath = DATADIR;
-        bmlstream = std::ifstream(datapath + "/boards.bml");
+        bmlstream = std::ifstream(datapath + "/SuperFamicom.bml");
     }
 
     if (bmlstream.is_open()) {
