@@ -169,49 +169,14 @@ bool BSMemory::load() {
     _block.locked = 1;
   }
 
-  /*if(auto fp = platform->open(pathID, "metadata.bml", File::Read, File::Optional)) {
-    auto document = BML::unserialize(fp->reads());
-    if(auto node = document["flash/vendor"]) {
-      chip.vendor = node.natural();
-    }
-    if(auto node = document["flash/device"]) {
-      chip.device = node.natural();
-    }
-    if(auto node = document["flash/serial"]) {
-      chip.serial = node.natural();
-    }
-    for(unsigned id : nall::range(block.count())) {
-      if(auto node = document[{"flash/block(id=", id, ")"}]) {
-        if(auto erased = node["erased"]) {
-          block(id).erased = erased.natural();
-        }
-        if(auto locked = node["locked"]) {
-          block(id).locked = locked.boolean();
-        }
-      }
-    }
-  }*/
+  //the chip's vendor, device and serial, and how often each block was erased
+  //and whether it is locked, are not kept from one session to the next
 
   return true;
 }
 
 void BSMemory::unload() {
   if(ROM) return memory.reset();
-
-  /*if(auto fp = platform->open(pathID, "metadata.bml", File::Write, File::Optional)) {
-    nall::string manifest;
-    manifest.append("flash\n");
-    manifest.append("  vendor: 0x", nall::hex(chip.vendor,  4L), "\n");
-    manifest.append("  device: 0x", nall::hex(chip.device,  4L), "\n");
-    manifest.append("  serial: 0x", nall::hex(chip.serial, 12L), "\n");
-    for(nall::Natural< 6> id : nall::range(block.count())) {
-      manifest.append("  block\n");
-      manifest.append("    id: ", id, "\n");
-      manifest.append("    erased: ", (unsigned)block(id).erased, "\n");
-      manifest.append("    locked: ", (bool)block(id).locked, "\n");
-    }
-    fp->writes(manifest);
-  }*/
 
   memory.reset();
   destroy();
