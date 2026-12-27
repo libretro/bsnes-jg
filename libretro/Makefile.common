@@ -33,7 +33,6 @@ SOURCES_C := \
 SOURCES_CXX := \
 	$(CORE_DIR)/libretro/libretro.cpp \
 	$(CORE_DIR)/src/audio.cpp \
-	$(CORE_DIR)/src/boarddb.cpp \
 	$(CORE_DIR)/src/bsmemory.cpp \
 	$(CORE_DIR)/src/bsnes.cpp \
 	$(CORE_DIR)/src/cartridge.cpp \
@@ -62,11 +61,11 @@ SOURCES_CXX := \
 	$(CORE_DIR)/src/coprocessor/st0010.cpp \
 	$(CORE_DIR)/src/coprocessor/superfx.cpp \
 	$(CORE_DIR)/src/cpu.cpp \
+	$(CORE_DIR)/src/database.cpp \
 	$(CORE_DIR)/src/dsp.cpp \
 	$(CORE_DIR)/src/emulator.cpp \
 	$(CORE_DIR)/src/expansion/expansion.cpp \
 	$(CORE_DIR)/src/expansion/satellaview.cpp \
-	$(CORE_DIR)/src/gamedb.cpp \
 	$(CORE_DIR)/src/heuristics.cpp \
 	$(CORE_DIR)/src/logger.cpp \
 	$(CORE_DIR)/src/memory.cpp \

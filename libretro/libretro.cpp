@@ -87,6 +87,8 @@ static std::string gamename;
 static std::ifstream msu_file_audio;
 static std::ifstream msu_file_data;
 static bool bitmasks = false;
+static bool superscope[2] = { false, false };
+static Bsnes::Input::Hint hint = { { 0, 0 }, 0, 0, 0 };
 static bool addon = false;
 static unsigned saveram = Bsnes::Memory::CartRAM;
 static std::vector<uint8_t> biosrom;
@@ -673,6 +675,8 @@ static int pollLightgun(const void*, unsigned port, unsigned phase) {
                 b = (b + 0x7fff) * vwidth / (0x7fff * 2);
                 b += overscan_l;
             }
+            if (port < 2 && superscope[port])
+                b += hint.x; // Correct the aim for games known to need it
             if (input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_RELOAD))
                 b = 1026; // Pretend to be aiming offscreen
             break;
@@ -682,6 +686,8 @@ static int pollLightgun(const void*, unsigned port, unsigned phase) {
             b = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y);
             b = (b + 0x7fff) * vheight / (0x7fff * 2);
             b += overscan_t;
+            if (port < 2 && superscope[port])
+                b += hint.y;
             break;
         }
         case 2: { // Trigger (SuperScope/Justifier), Offscreen (Justifier)
@@ -788,6 +794,9 @@ static bool finishLoadGame() {
         return false;
     }
 
+    // What the core knows of the input devices this game is played with
+    hint = Bsnes::getInputHint();
+
     // Set up audio/video
     Bsnes::setAudioSpec({double(SAMPLERATE), 0, abuf, nullptr, &audioFrame});
     Bsnes::setVideoSpec({vbuf, nullptr, &videoFrame});
@@ -831,6 +840,8 @@ unsigned retro_api_version(void) {
 
 void retro_set_controller_port_device(unsigned port, unsigned device) {
     log_cb(RETRO_LOG_INFO, "Plugging device %u into port %u.\n", device, port);
+    if (port < 2)
+        superscope[port] = device == RETRO_DEVICE_SUPERSCOPE;
     switch (device) {
         case RETRO_DEVICE_JOYPAD: {
             Bsnes::setInputSpec({port, Bsnes::Input::Device::Gamepad,
