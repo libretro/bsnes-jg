@@ -96,13 +96,10 @@ public:
   void op7c();
   void op89();
 
-  uint8_t readb(uint16_t);
   uint16_t readw(uint16_t);
   uint32_t readl(uint16_t);
 
-  void writeb(uint16_t, uint8_t);
   void writew(uint16_t, uint16_t);
-  void writel(uint16_t, uint32_t);
 };
 
 extern Cx4 cx4;

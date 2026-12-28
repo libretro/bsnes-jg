@@ -27,8 +27,6 @@
 namespace SuperFamicom {
 
 struct ICD : Thread {
-  inline unsigned pathID() const;
-
   void setOpenFileCallback(void*, bool (*)(void*, std::string, std::vector<uint8_t>&));
   void setWriteCallback(void*, void (*)(void*, std::string, const uint8_t*, unsigned));
 
@@ -105,10 +103,6 @@ private:
   const uint8_t *romdata;
   size_t romsize;
   size_t loadSize;
-
-  struct Information {
-    unsigned pathID = 0;
-  } information;
 
 public:
   uint32_t bitmap[160 * 144];

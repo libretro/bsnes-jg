@@ -72,13 +72,6 @@ uint64_t Random::bias(uint64_t bias) {
   return random();
 }
 
-uint64_t Random::bound(uint64_t bound) {
-  uint64_t threshold = -bound % bound;
-  while(true) {
-    uint64_t result = random();
-    if(result >= threshold) return result % bound;
-  }
-}
 
 void Random::array(uint8_t* data, uint32_t size) {
   if(_entropy == Random::Entropy::None) {

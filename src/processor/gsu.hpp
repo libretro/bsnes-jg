@@ -212,12 +212,6 @@ struct GSU {
   void instruction(uint8_t);
 
   void serialize(serializer&);
-
-  void disassembleOpcode(char*);
-  void disassembleALT0(char*);
-  void disassembleALT1(char*);
-  void disassembleALT2(char*);
-  void disassembleALT3(char*);
 };
 
 //true for the next part of the instruction, unless it finished that part

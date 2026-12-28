@@ -29,7 +29,6 @@ struct Random {
 
   uint64_t random();
   uint64_t bias(uint64_t);
-  uint64_t bound(uint64_t);
 
   void array(uint8_t*, uint32_t);
   void entropy(Entropy);

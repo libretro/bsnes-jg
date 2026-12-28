@@ -47,7 +47,6 @@
 #include "bsmemory.hpp"
 #include "cpu.hpp"
 #include "dsp.hpp"
-#include "emulator.hpp"
 #include "expansion/expansion.hpp"
 #include "logger.hpp"
 #include "random.hpp"
@@ -56,6 +55,9 @@
 #include "smp.hpp"
 
 namespace SuperFamicom {
+
+//only for states written before the format carried its own version
+static const std::string SerializerVersion = "115";
 
 System system;
 

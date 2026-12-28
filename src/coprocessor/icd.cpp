@@ -51,10 +51,6 @@ uint8_t& ICD::Packet::operator[](uint8_t address) {
   return data[address & 0x0f];
 }
 
-unsigned ICD::pathID() const {
-  return information.pathID;
-}
-
 void ICD::ppuHreset() {
   hcounter = 0;
   vcounter++;
@@ -410,8 +406,6 @@ unsigned ICD::sramSize() {
 }
 
 bool ICD::load() {
-  information = {};
-
   GB_random_set_enabled((bool)configuration.entropy);
   if(Frequency == 0) {
     GB_init(&sameboy, GB_MODEL_SGB_NO_SFC);
@@ -433,8 +427,6 @@ bool ICD::load() {
   GB_set_vblank_callback(&sameboy, &SameBoy::vblank);
   GB_set_log_callback(&sameboy, &SameBoy::log);
   GB_set_pixels_output(&sameboy, &bitmap[0]);
-
-  information.pathID = 2; // TODO: Magic numbers are bad
 
   cartridge.information.sha256 = sha256_digest(romdata, romsize).c_str();
   GB_load_rom_from_buffer(&sameboy, romdata, romsize);

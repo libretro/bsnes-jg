@@ -23,15 +23,46 @@
 //controllers some of those games are played with. Then, for a game which is
 //not recognised, what can be made out from its header.
 
+#include <algorithm>
 #include <iterator>
 #include <sstream>
 
-#include "emulator.hpp"
-#include "heuristics.hpp"
-#include "logger.hpp"
+#include "database.hpp"
 #include "settings.hpp"
 
 namespace SuperFamicom {
+
+bool Game::memory(Game::Memory& mem, const Game::Memory& node) {
+  for (Game::Memory& m : memoryList) {
+    if((!node.type.empty() && node.type != m.type)
+        || (node.size && node.size != m.size)
+        || (!node.content.empty() && node.content != m.content)
+        || (!node.manufacturer.empty() && node.manufacturer != m.manufacturer)
+        || (!node.architecture.empty() && node.architecture != m.architecture)
+        || (!node.identifier.empty() && node.identifier != m.identifier))
+      continue;
+    mem = m;
+    return true;
+  }
+  return false;
+}
+
+Game::Memory::operator bool() const {
+  return (bool)!type.empty();
+}
+
+std::string Game::Memory::name() const {
+  std::string ret;
+  if(!architecture.empty()) {
+    ret = architecture + "." + content + "." + type;
+  }
+  else {
+    ret = content + "." + type;
+  }
+
+  std::transform(ret.begin(), ret.end(), ret.begin(), ::tolower);
+  return ret;
+}
 
 //The boards: what each carries, and where the CPU sees it.
 //
@@ -1190,8 +1221,6 @@ bool Board::find(const std::string& name, Board& board) {
 //for, and its memory and oscillators. A game not listed here is described
 //from its header instead.
 
-namespace {
-
 //sizes are in bits, as on the boards
 enum : uint8_t {
   End,
@@ -1249,11 +1278,12 @@ enum : uint8_t {
   Osc20000000,
   Osc20971520,
   Osc21440000,
+  Parts,
 };
 
-//in the order of the names above: a memory, or with no type an oscillator,
-//whose size is then its frequency
-const struct {
+//in the order of the names above: each is a memory, or an oscillator with
+//nothing but a frequency
+static const struct {
   const char* type;
   unsigned size;
   const char* content;
@@ -1261,63 +1291,66 @@ const struct {
   const char* architecture;
   const char* identifier;
   bool nonVolatile;
+  unsigned frequency;
 } parts[] = {
-  {"", 0, "", "", "", "", false},  //End
-  {"ROM", 0x40000, "Program", "", "", "", true},  //Rom2Mbit
-  {"ROM", 0x60000, "Program", "", "", "", true},  //Rom3Mbit
-  {"ROM", 0x80000, "Program", "", "", "", true},  //Rom4Mbit
-  {"ROM", 0xe0000, "Program", "", "", "", true},  //Rom7Mbit
-  {"ROM", 0x100000, "Program", "", "", "", true},  //Rom8Mbit
-  {"ROM", 0x140000, "Program", "", "", "", true},  //Rom10Mbit
-  {"ROM", 0x180000, "Program", "", "", "", true},  //Rom12Mbit
-  {"ROM", 0x1e0000, "Program", "", "", "", true},  //Rom15Mbit
-  {"ROM", 0x200000, "Program", "", "", "", true},  //Rom16Mbit
-  {"ROM", 0x280000, "Program", "", "", "", true},  //Rom20Mbit
-  {"ROM", 0x2e0000, "Program", "", "", "", true},  //Rom23Mbit
-  {"ROM", 0x300000, "Program", "", "", "", true},  //Rom24Mbit
-  {"ROM", 0x400000, "Program", "", "", "", true},  //Rom32Mbit
-  {"ROM", 0x600000, "Program", "", "", "", true},  //Rom48Mbit
-  {"ROM", 0x400000, "Data", "", "", "", true},  //DataRom32Mbit
-  {"ROM", 0x80000, "Level-1", "", "", "", true},  //Level1Rom4Mbit
-  {"ROM", 0x80000, "Level-2", "", "", "", true},  //Level2Rom4Mbit
-  {"ROM", 0x80000, "Level-3", "", "", "", true},  //Level3Rom4Mbit
-  {"ROM", 0x100000, "Level-3", "", "", "", true},  //Level3Rom8Mbit
-  {"RAM", 0x800, "Save", "", "", "", true},  //Ram16Kbit
-  {"RAM", 0x2000, "Save", "", "", "", false},  //Ram64KbitVolatile
-  {"RAM", 0x2000, "Save", "", "", "", true},  //Ram64Kbit
-  {"RAM", 0x8000, "Save", "", "", "", false},  //Ram256KbitVolatile
-  {"RAM", 0x8000, "Save", "", "", "", true},  //Ram256Kbit
-  {"RAM", 0x10000, "Save", "", "", "", false},  //Ram512KbitVolatile
-  {"RAM", 0x10000, "Save", "", "", "", true},  //Ram512Kbit
-  {"RAM", 0x80000, "Download", "", "", "", true},  //DownloadRam4Mbit
-  {"RAM", 0x800, "Internal", "", "", "", false},  //InternalRam16KbitVolatile
-  {"RAM", 0xc00, "Data", "Hitachi", "HG51BS169", "Cx4", false},  //Cx4Ram
-  {"ROM", 0xc00, "Data", "Hitachi", "HG51BS169", "Cx4", true},  //Cx4Data
-  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP1", false},  //DSP1Ram
-  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP1", true},  //DSP1Program
-  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP1", true},  //DSP1Data
-  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP1B", false},  //DSP1BRam
-  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP1B", true},  //DSP1BProgram
-  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP1B", true},  //DSP1BData
-  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP2", false},  //DSP2Ram
-  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP2", true},  //DSP2Program
-  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP2", true},  //DSP2Data
-  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP4", false},  //DSP4Ram
-  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP4", true},  //DSP4Program
-  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP4", true},  //DSP4Data
-  {"RTC", 0x10, "Time", "Epson", "", "RTC4513", true},  //RTC4513Time
-  {"ROM", 0x100, "Boot", "Nintendo", "SM83", "SGB1", true},  //SGB1Boot
-  {"ROM", 0x100, "Boot", "Nintendo", "SM83", "SGB2", true},  //SGB2Boot
-  {"ROM", 0xc000, "Program", "NEC", "uPD96050", "ST010", true},  //ST010Program
-  {"ROM", 0x1000, "Data", "NEC", "uPD96050", "ST010", true},  //ST010Data
-  {"RAM", 0x1000, "Data", "NEC", "uPD96050", "ST010", true},  //ST010Ram
-  {"", 7600000, "", "", "", "", false},  //Osc7600000
-  {"", 8000000, "", "", "", "", false},  //Osc8000000
-  {"", 11000000, "", "", "", "", false},  //Osc11000000
-  {"", 20000000, "", "", "", "", false},  //Osc20000000
-  {"", 20971520, "", "", "", "", false},  //Osc20971520
-  {"", 21440000, "", "", "", "", false},  //Osc21440000
+  {"", 0, "", "", "", "", false, 0},  //End
+  {"ROM", 0x40000, "Program", "", "", "", true, 0},  //Rom2Mbit
+  {"ROM", 0x60000, "Program", "", "", "", true, 0},  //Rom3Mbit
+  {"ROM", 0x80000, "Program", "", "", "", true, 0},  //Rom4Mbit
+  {"ROM", 0xe0000, "Program", "", "", "", true, 0},  //Rom7Mbit
+  {"ROM", 0x100000, "Program", "", "", "", true, 0},  //Rom8Mbit
+  {"ROM", 0x140000, "Program", "", "", "", true, 0},  //Rom10Mbit
+  {"ROM", 0x180000, "Program", "", "", "", true, 0},  //Rom12Mbit
+  {"ROM", 0x1e0000, "Program", "", "", "", true, 0},  //Rom15Mbit
+  {"ROM", 0x200000, "Program", "", "", "", true, 0},  //Rom16Mbit
+  {"ROM", 0x280000, "Program", "", "", "", true, 0},  //Rom20Mbit
+  {"ROM", 0x2e0000, "Program", "", "", "", true, 0},  //Rom23Mbit
+  {"ROM", 0x300000, "Program", "", "", "", true, 0},  //Rom24Mbit
+  {"ROM", 0x400000, "Program", "", "", "", true, 0},  //Rom32Mbit
+  {"ROM", 0x600000, "Program", "", "", "", true, 0},  //Rom48Mbit
+  {"ROM", 0x400000, "Data", "", "", "", true, 0},  //DataRom32Mbit
+  {"ROM", 0x80000, "Level-1", "", "", "", true, 0},  //Level1Rom4Mbit
+  {"ROM", 0x80000, "Level-2", "", "", "", true, 0},  //Level2Rom4Mbit
+  {"ROM", 0x80000, "Level-3", "", "", "", true, 0},  //Level3Rom4Mbit
+  {"ROM", 0x100000, "Level-3", "", "", "", true, 0},  //Level3Rom8Mbit
+  {"RAM", 0x800, "Save", "", "", "", true, 0},  //Ram16Kbit
+  {"RAM", 0x2000, "Save", "", "", "", false, 0},  //Ram64KbitVolatile
+  {"RAM", 0x2000, "Save", "", "", "", true, 0},  //Ram64Kbit
+  {"RAM", 0x8000, "Save", "", "", "", false, 0},  //Ram256KbitVolatile
+  {"RAM", 0x8000, "Save", "", "", "", true, 0},  //Ram256Kbit
+  {"RAM", 0x10000, "Save", "", "", "", false, 0},  //Ram512KbitVolatile
+  {"RAM", 0x10000, "Save", "", "", "", true, 0},  //Ram512Kbit
+  {"RAM", 0x80000, "Download", "", "", "", true, 0},  //DownloadRam4Mbit
+  {"RAM", 0x800, "Internal", "", "", "", false, 0},  //InternalRam16KbitVolatile
+  {"RAM", 0xc00, "Data", "Hitachi", "HG51BS169", "Cx4", false, 0},  //Cx4Ram
+  {"ROM", 0xc00, "Data", "Hitachi", "HG51BS169", "Cx4", true, 0},  //Cx4Data
+  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP1", false, 0},  //DSP1Ram
+  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP1", true, 0},  //DSP1Program
+  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP1", true, 0},  //DSP1Data
+  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP1B", false, 0},  //DSP1BRam
+  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP1B", true, 0},  //DSP1BProgram
+  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP1B", true, 0},  //DSP1BData
+  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP2", false, 0},  //DSP2Ram
+  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP2", true, 0},  //DSP2Program
+  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP2", true, 0},  //DSP2Data
+  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP4", false, 0},  //DSP4Ram
+  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP4", true, 0},  //DSP4Program
+  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP4", true, 0},  //DSP4Data
+  {"RTC", 0x10, "Time", "Epson", "", "RTC4513", true, 0},  //RTC4513Time
+  {"ROM", 0x100, "Boot", "Nintendo", "SM83", "SGB1", true, 0},  //SGB1Boot
+  {"ROM", 0x100, "Boot", "Nintendo", "SM83", "SGB2", true, 0},  //SGB2Boot
+  {"ROM", 0xc000, "Program", "NEC", "uPD96050", "ST010", true, 0},  //ST010Program
+  {"ROM", 0x1000, "Data", "NEC", "uPD96050", "ST010", true, 0},  //ST010Data
+  {"RAM", 0x1000, "Data", "NEC", "uPD96050", "ST010", true, 0},  //ST010Ram
+  {"", 0, "", "", "", "", false, 7600000},  //Osc7600000
+  {"", 0, "", "", "", "", false, 8000000},  //Osc8000000
+  {"", 0, "", "", "", "", false, 11000000},  //Osc11000000
+  {"", 0, "", "", "", "", false, 20000000},  //Osc20000000
+  {"", 0, "", "", "", "", false, 20971520},  //Osc20971520
+  {"", 0, "", "", "", "", false, 21440000},  //Osc21440000
 };
+
+static_assert(sizeof(parts) / sizeof(parts[0]) == Parts, "a part has a name and a line in parts[]");
 
 struct Entry {
   const char* sha256;
@@ -1326,7 +1359,7 @@ struct Entry {
   uint8_t parts[9];
 };
 
-const Entry superFamicomGames[] = {
+static const Entry superFamicomGames[] = {
   //Prototypes (JPN)
 
   //From TV Animation - Slam Dunk - Shuueisha Limited (JPN, 1.0)
@@ -4901,7 +4934,7 @@ const Entry superFamicomGames[] = {
    "SHVC-1J0N-20", "NTSC", {Rom4Mbit}},
 };
 
-const Entry bsMemoryGames[] = {
+static const Entry bsMemoryGames[] = {
   //BS Memory (JPN)
 
   //Same Game - Chara Cassette (BSMC-ZS5J-JPN, BSMC-ZS5J-0)
@@ -4915,7 +4948,7 @@ const Entry bsMemoryGames[] = {
    "BSMC-BR-01", "NTSC", {Rom4Mbit}},
 };
 
-const Entry sufamiTurboGames[] = {
+static const Entry sufamiTurboGames[] = {
   //Sufami Turbo (JPN)
 
   //Bishoujo Senshi Sailor Moon Sailor Stars - Fuwafuwa Panic 2 (SFT-0112-JPN, SAILOR MOON)
@@ -4960,7 +4993,7 @@ const Entry sufamiTurboGames[] = {
 };
 
 //the title of a game listed here replaces the one in its header
-const struct {
+static const struct {
   const char* sha256;
   const char* title;
 } titles[] = {
@@ -4992,7 +5025,7 @@ enum : uint8_t {
   Justifier = ID::Device::Justifier,
 };
 
-const struct {
+static const struct {
   const char* sha256;
   uint8_t device[2];
   uint8_t players;
@@ -5406,8 +5439,6 @@ const struct {
   {"c87836c8781bfe1d61540028cc0302a0677a6e0fe460b708ea6bc7d4c6e5e168", {None, SuperScope}, 0, 0, 0},  //Yoshi no Road Hunting (Japan)
 };
 
-}
-
 static bool find(const Entry* entry, const Entry* end, const std::string& sha256, Game& game) {
   for (; entry != end; ++entry) {
     if (sha256 != entry->sha256) continue;
@@ -5418,8 +5449,8 @@ static bool find(const Entry* entry, const Entry* end, const std::string& sha256
     for (const uint8_t n : entry->parts) {
       if (n == End) break;
 
-      if (!parts[n].type[0]) {
-        game.oscillatorList.push_back({parts[n].size});
+      if (parts[n].frequency) {
+        game.oscillatorList.push_back({parts[n].frequency});
         continue;
       }
 
@@ -5451,15 +5482,15 @@ bool Game::superFamicom(const std::string& sha256, Game& game) {
   return true;
 }
 
-bool Game::knownInput(const std::string& sha256, Game& game) {
+bool Game::knownInput(const std::string& sha256, Game::Input& input) {
   for (const auto& entry : inputs) {
     if (sha256 != entry.sha256) continue;
 
-    game.input.device[0] = entry.device[0];
-    game.input.device[1] = entry.device[1];
-    game.input.players = entry.players;
-    game.input.x = entry.x;
-    game.input.y = entry.y;
+    input.device[0] = entry.device[0];
+    input.device[1] = entry.device[1];
+    input.players = entry.players;
+    input.x = entry.x;
+    input.y = entry.y;
     return true;
   }
 
@@ -5530,9 +5561,6 @@ void SufamiTurbo::game(::SuperFamicom::Game& game) const {
 
 SuperFamicom::SuperFamicom(std::vector<uint8_t>& dat) : data(dat) {
   if((size() & 0x7fff) == 512) {
-    //remove header if present
-    //nall::memory::move(&dat[0], &dat[512], size() - 512);
-    //dat.resize(size() - 512);
     dat.erase(dat.begin(), dat.begin() + 512);
   }
 
@@ -5560,7 +5588,6 @@ void SuperFamicom::game(::SuperFamicom::Game& game) const {
 
   game.title = title();
   game.region = region();
-  game.revision = revision();
   game.board = board();
 
   std::string board = this->board();
@@ -5599,8 +5626,7 @@ void SuperFamicom::game(::SuperFamicom::Game& game) const {
     game.memoryList.push_back(memory("RAM", size, "Save"));
   }
 
-  if(0) {
-  } else if(btokens[0] == "ARM") {
+  if(btokens[0] == "ARM") {
     game.memoryList.push_back(memory("ROM", 0x20000, "Program", "SETA", "ARM6", firmwareARM()));
     game.memoryList.push_back(memory("ROM", 0x8000, "Data", "SETA", "ARM6", firmwareARM()));
     game.memoryList.push_back(memory("RAM", 0x4000, "Data", "SETA", "ARM6", firmwareARM(), false));
@@ -5643,58 +5669,6 @@ std::string SuperFamicom::region() const {
   //Unlicensed software (homebrew, ROM hacks, etc) often change the standard region code,
   //and then neglect to change the extended header region code. Thanks to that, we can't
   //decode and display the full game serial + region code.
-  return videoRegion();
-
-  // This is commented because it is never actually called
-  /*string region;
-
-  char A = data[headerAddress + 0x02];  //game type
-  char B = data[headerAddress + 0x03];  //game code
-  char C = data[headerAddress + 0x04];  //game code
-  char D = data[headerAddress + 0x05];  //region code (new; sometimes ambiguous)
-  auto E = data[headerAddress + 0x29];  //region code (old)
-
-  auto valid = [](char n) { return (n >= '0' && n <= '9') || (n >= 'A' && n <= 'Z'); };
-  if(data[headerAddress + 0x2a] == 0x33 && valid(A) && valid(B) & valid(C) & valid(D)) {
-    nall::string code{A, B, C, D};
-    if(D == 'B') region = {"SNS-",  code, "-BRA"};
-    if(D == 'C') region = {"SNSN-", code, "-ROC"};
-    if(D == 'D') region = {"SNSP-", code, "-NOE"};
-    if(D == 'E') region = {"SNS-",  code, "-USA"};
-    if(D == 'F') region = {"SNSP-", code, "-FRA"};
-    if(D == 'H') region = {"SNSP-", code, "-HOL"};
-    if(D == 'I') region = {"SNSP-", code, "-ITA"};
-    if(D == 'J') region = {"SHVC-", code, "-JPN"};
-    if(D == 'K') region = {"SNSN-", code, "-KOR"};
-    if(D == 'N') region = {"SNS-",  code, "-CAN"};
-    if(D == 'P') region = {"SNSP-", code, "-EUR"};
-    if(D == 'S') region = {"SNSP-", code, "-ESP"};
-    if(D == 'U') region = {"SNSP-", code, "-AUS"};
-    if(D == 'X') region = {"SNSP-", code, "-SCN"};
-  }
-
-  if(!region) {
-    if(E == 0x00) region = {"JPN"};
-    if(E == 0x01) region = {"USA"};
-    if(E == 0x02) region = {"EUR"};
-    if(E == 0x03) region = {"SCN"};
-    if(E == 0x06) region = {"FRA"};
-    if(E == 0x07) region = {"HOL"};
-    if(E == 0x08) region = {"ESP"};
-    if(E == 0x09) region = {"NOE"};
-    if(E == 0x0a) region = {"ITA"};
-    if(E == 0x0b) region = {"ROC"};
-    if(E == 0x0d) region = {"KOR"};
-    if(E == 0x0f) region = {"CAN"};
-    if(E == 0x10) region = {"BRA"};
-    if(E == 0x11) region = {"AUS"};
-    if(E == 0x12) region = {"SCN"};
-  }
-
-  return region ? region : "NTSC";*/
-}
-
-std::string SuperFamicom::videoRegion() const {
   switch(data[headerAddress + 0x29]) {
     case 0x00: //JPN
     case 0x01: //USA
@@ -5706,45 +5680,6 @@ std::string SuperFamicom::videoRegion() const {
     default:
       return "PAL";
   }
-}
-
-std::string SuperFamicom::revision() const {
-  std::string revision;
-
-  char A = data[headerAddress + 0x02];  //game type
-  char B = data[headerAddress + 0x03];  //game code
-  char C = data[headerAddress + 0x04];  //game code
-  char D = data[headerAddress + 0x05];  //region code (new; sometimes ambiguous)
-  //auto E = data[headerAddress + 0x29];  //region code (old) // TODO - why unused?
-  char F = data[headerAddress + 0x2b] + '0';  //revision code
-
-  auto valid = [](char n) { return (n >= '0' && n <= '9') || (n >= 'A' && n <= 'Z'); };
-  if(data[headerAddress + 0x2a] == 0x33 && valid(A) && valid(B) && valid(C) && valid(D)) {
-    std::string code; code = A; code += B; code += C; code += D;
-    switch(D) {
-      case 'B': revision = "SNS-"  + code + "-" + F; break;
-      case 'C': revision = "SNSN-" + code + "-" + F; break;
-      case 'D': revision = "SNSP-" + code + "-" + F; break;
-      case 'E': revision = "SNS-"  + code + "-" + F; break;
-      case 'F': revision = "SNSP-" + code + "-" + F; break;
-      case 'H': revision = "SNSP-" + code + "-" + F; break;
-      case 'I': revision = "SNSP-" + code + "-" + F; break;
-      case 'J': revision = "SHVC-" + code + "-" + F; break;
-      case 'K': revision = "SNSN-" + code + "-" + F; break;
-      case 'N': revision = "SNS-"  + code + "-" + F; break;
-      case 'P': revision = "SNSP-" + code + "-" + F; break;
-      case 'S': revision = "SNSP-" + code + "-" + F; break;
-      case 'U': revision = "SNSP-" + code + "-" + F; break;
-      case 'X': revision = "SNSP-" + code + "-" + F; break;
-      default: logger.log(Logger::WRN, std::string("Invalid Revision Code: ") + D + "\n"); break;
-    }
-  }
-
-  if (revision.empty()) {
-    std::string code; code = F;
-    revision = "1." + code;
-  }
-  return revision;
 }
 
 //format: [slot]-[coprocessor]-[mapper]-[ram]-[rtc]
@@ -6034,11 +5969,6 @@ unsigned SuperFamicom::expansionRamSize() const {
     return 0x8000;
   }
   return 0;
-}
-
-bool SuperFamicom::nonVolatile() const {
-  unsigned cartridgeTypeLo = data[headerAddress + 0x26] & 15;
-  return cartridgeTypeLo == 0x2 || cartridgeTypeLo == 0x5 || cartridgeTypeLo == 0x6;
 }
 
 unsigned SuperFamicom::size() const {

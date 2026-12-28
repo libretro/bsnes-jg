@@ -110,7 +110,6 @@ CXXSRCS := src/audio.cpp \
 	src/cpu.cpp \
 	src/database.cpp \
 	src/dsp.cpp \
-	src/emulator.cpp \
 	src/expansion/expansion.cpp \
 	src/expansion/satellaview.cpp \
 	src/logger.cpp \
@@ -147,8 +146,7 @@ BUILD_ICD = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS_ICD) $(INCLUDES))
 BUILD_GB = $(call COMPILE_C, $(FLAGS_GB) $(WARNINGS_GB) $(CPPFLAGS_GB))
 
 # Example commands
-BUILD_EXAMPLE = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS) \
-	$(INCLUDES_BIN))
+BUILD_EXAMPLE = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS) $(INCLUDES_BIN))
 
 # Core commands
 BUILD_JG = $(call COMPILE_CXX, $(FLAGS) $(WARNINGS) $(INCLUDES_JG) $(CFLAGS_JG))

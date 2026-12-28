@@ -139,11 +139,6 @@ void SMP::write(uint16_t address, uint8_t data) {
   if((address & 0xfff0) == 0x00f0) writeIO(address, data);
 }
 
-uint8_t SMP::readDisassembler(uint16_t address) {
-  if((address & 0xfff0) == 0x00f0) return 0x00;
-  return readRAM(address);
-}
-
 uint8_t SMP::portRead(uint8_t port) const {
   switch(port) {
     case 0: return io.cpu0;

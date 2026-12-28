@@ -40,7 +40,6 @@ namespace SuperFamicom {
 //suspend, resume, abort, ready/busy modes are not supported
 
 struct BSMemory : Thread, Memory {
-  unsigned pathID = 0;
   unsigned ROM = 1;
 
   bool writable() const;

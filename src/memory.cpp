@@ -80,18 +80,18 @@ unsigned Bus::map(
 
   for (const Range& bank : banks) {
     for (const Range& addr : addrs) {
-      for(unsigned bank2 = bank.lo; bank2 <= bank.hi; ++bank2) {
-        for(unsigned addr3 = addr.lo; addr3 <= addr.hi; ++addr3) {
-          unsigned pid = lookup[bank2 << 16 | addr3];
+      for(unsigned b = bank.lo; b <= bank.hi; ++b) {
+        for(unsigned a = addr.lo; a <= addr.hi; ++a) {
+          const unsigned full = b << 16 | a;
+          unsigned pid = lookup[full];
           if(pid && --counter[pid] == 0) {
             reader[pid] = nullptr;
             writer[pid] = nullptr;
           }
 
-          unsigned offset = reduce(bank2 << 16 | addr3, mask);
+          unsigned offset = reduce(full, mask);
           if(size) base = mirror(base, size);
           if(size) offset = base + mirror(offset, size - base);
-          unsigned full = bank2 << 16 | addr3;
           lookup[full] = id;
           target[full] = offset;
           ++counter[id];
@@ -125,18 +125,19 @@ unsigned Bus::map(
 void Bus::unmap(const std::vector<Range>& banks, const std::vector<Range>& addrs) {
   for (const Range& bank : banks) {
     for (const Range& addr : addrs) {
-      for(unsigned bank2 = bank.lo; bank2 <= bank.hi; ++bank2) {
-        for(unsigned addr3 = addr.lo; addr3 <= addr.hi; ++addr3) {
-          unsigned pid = lookup[bank2 << 16 | addr3];
+      for(unsigned b = bank.lo; b <= bank.hi; ++b) {
+        for(unsigned a = addr.lo; a <= addr.hi; ++a) {
+          const unsigned full = b << 16 | a;
+          unsigned pid = lookup[full];
           if(pid && --counter[pid] == 0) {
             reader[pid] = nullptr;
             writer[pid] = nullptr;
           }
 
-          lookup[bank2 << 16 | addr3] = 0;
-          target[bank2 << 16 | addr3] = 0;
-          fastRead[(bank2 << 16 | addr3) >> fastPageBits] = nullptr;
-          fastWrite[(bank2 << 16 | addr3) >> fastPageBits] = nullptr;
+          lookup[full] = 0;
+          target[full] = 0;
+          fastRead[full >> fastPageBits] = nullptr;
+          fastWrite[full >> fastPageBits] = nullptr;
         }
       }
     }

@@ -97,7 +97,6 @@ private:
   uint8_t read(uint16_t) override;
   void write(uint16_t, uint8_t) override;
 
-  uint8_t readDisassembler(uint16_t);
 
   inline uint8_t readIO(uint16_t);
   inline void writeIO(uint16_t, uint8_t);

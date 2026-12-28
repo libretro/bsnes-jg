@@ -1087,19 +1087,9 @@ void Cx4::write(unsigned addr, uint8_t data) {
   }
 }
 
-void Cx4::writeb(uint16_t addr, uint8_t data) {
-  write(addr,     data);
-}
-
 void Cx4::writew(uint16_t addr, uint16_t data) {
   write(addr + 0, data >> 0);
   write(addr + 1, data >> 8);
-}
-
-void Cx4::writel(uint16_t addr, uint32_t data) {
-  write(addr + 0, data >>  0);
-  write(addr + 1, data >>  8);
-  write(addr + 2, data >> 16);
 }
 
 uint8_t Cx4::read(unsigned addr, uint8_t data) {
@@ -1115,10 +1105,6 @@ uint8_t Cx4::read(unsigned addr, uint8_t data) {
   }
 
   return cpu.r.mdr;
-}
-
-uint8_t Cx4::readb(uint16_t addr) {
-  return read(addr);
 }
 
 uint16_t Cx4::readw(uint16_t addr) {

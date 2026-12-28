@@ -567,12 +567,6 @@ uint8_t SA1::readVBR(unsigned address, uint8_t data) {
   return 0xff;
 }
 
-uint8_t SA1::readDisassembler(unsigned address) {
-  //TODO: this is a hack; SA1::read() advances the clock; whereas Bus::read() does not
-  //the CPU and SA1 bus are identical for ROM, but have differences in BWRAM and IRAM
-  return bus.read(address, r.mdr);
-}
-
 uint8_t SA1::readIOCPU(unsigned address, uint8_t data) {
   cpu.synchronizeCoprocessors();
 

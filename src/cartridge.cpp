@@ -44,9 +44,8 @@
 #include "coprocessor/st0010.hpp"
 #include "coprocessor/superfx.hpp"
 #include "bsmemory.hpp"
+#include "database.hpp"
 #include "function.hpp"
-#include "emulator.hpp"
-#include "heuristics.hpp"
 #include "settings.hpp"
 #include "sha256.hpp"
 #include "sufamiturbo.hpp"
@@ -161,11 +160,18 @@ static const uint8_t hitachidspStaticDataROM[3072] = {
 
 static Game game;
 static Game slotBSMemory;
-static Game slotGameBoy;
 static Game slotSufamiTurboA;
 static Game slotSufamiTurboB;
 
+//set when the Game Boy cartridge is handed over, which is before load()
+static Game::Input inputGameBoy;
+
 Cartridge cartridge;
+
+//copies a file into memory: as much of it as there is, and no more than fits
+static void fill(uint8_t* data, size_t size, const std::vector<uint8_t>& file) {
+  std::copy_n(file.begin(), std::min(size, file.size()), data);
+}
 
 //the name of the firmware a coprocessor needs, as the game lists it
 static std::string firmware() {
@@ -178,10 +184,9 @@ static std::string firmware() {
   return {};
 }
 
-unsigned Cartridge::pathID() const { return information.pathID; }
 std::string Cartridge::region() const { return information.region; }
 std::string Cartridge::headerTitle() const { return game.title; }
-Game::Input Cartridge::input() const { return has.ICD ? slotGameBoy.input : game.input; }
+Game::Input Cartridge::input() const { return has.ICD ? inputGameBoy : game.input; }
 
 bool Cartridge::loadBoard(std::string node) {
   if (node.find("SNSP-") == 0) node.replace(0, 5, "SHVC-");
@@ -250,21 +255,16 @@ void Cartridge::loadMemory(Memory& mem, const Board::Memory& node, bool save) {
     else {
       std::vector<uint8_t> memfile;
       if (openFileCallback(udata_v, memory_name, memfile)) {
-        for (unsigned i = 0; i < std::min(unsigned(memfile.size()), mem.size()); ++i) {
-          mem.data()[i] = memfile[i];
-        }
+        fill(mem.data(), mem.size(), memfile);
       }
     }
   }
 }
 
-//slot(type=BSMemory)
 void Cartridge::loadBSMemory(const Board::Slot& slot) {
   has.BSMemorySlot = true;
 
   if(romCallback(udata_rom, ID::BSMemory)) {
-    bsmemory.pathID = ID::BSMemory;
-
     if (!slotBSMemory.memoryList.empty() && slotBSMemory.memoryList[0]) {
       const Game::Memory& memory = slotBSMemory.memoryList[0];
       bsmemory.ROM = memory.type == "ROM";
@@ -361,32 +361,17 @@ bool Cartridge::load() {
   if(!romCallback(udata_rom, ID::SuperFamicom) || game.board.empty())
     return false;
 
-  information.pathID = ID::SuperFamicom;
-
   // If there is no such board, it is not supported
   if (!loadBoard(game.board))
     return false;
 
-  if(region() == "Auto") {
-    std::string regstr = game.region.substr(game.region.length() - 3, game.region.length());
-    if (regstr == "BRA" || regstr == "CAN" || regstr == "HKG" ||
-        regstr == "JPN" || regstr == "KOR" || regstr == "LTN" ||
-        regstr == "ROC" || regstr == "USA" || (!game.region.rfind("SHVC-", 0))
-        || game.region == "NTSC") {
-      information.region = "NTSC";
-    }
-    else {
-      information.region = "PAL";
-    }
-  }
+  if(region() == "Auto") information.region = game.region;
 
   for (const Board::Memory& m : board.memory) {
-    //memory(type=ROM,content=Program)
     if (m.type == "ROM" && (m.content == "Program" || m.content == "Expansion")) {
       loadMemory(rom, m);
       loadMaps(m.maps, rom);
     }
-    //ram(type=RAM,content=Save)
     else if (m.type == "RAM" && m.content == "Save") {
       has.SRAM = true;
       loadMemory(ram, m, true);
@@ -398,7 +383,6 @@ bool Cartridge::load() {
     const std::string& arch = p.architecture;
     const std::string& id = p.identifier;
 
-    //processor(identifier=ICD)
     if (id == "ICD") {
       has.GameBoySlot = true;
       has.ICD = true;
@@ -412,7 +396,6 @@ bool Cartridge::load() {
       //Game Boy core loads data through ICD interface
       loadMaps(p.maps, memfn(&ICD::readIO, &icd), memfn(&ICD::writeIO, &icd));
     }
-    //processor(identifier=MCC)
     else if (id == "MCC") {
       has.MCC = true;
 
@@ -427,13 +410,9 @@ bool Cartridge::load() {
           loadMemory(mcc.psram, m, true);
         }
       }
-
-      for (const Board::Slot& s : p.mcu.slots) {
-        loadBSMemory(s);
-      }
     }
 
-    //processor(architecture=W65C816S)
+    //SA-1
     if (arch == "W65C816S") {
       has.SA1 = true;
 
@@ -458,7 +437,7 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(architecture=uPD78214)
+    //Campus Challenge '92, PowerFest '94
     else if (arch == "uPD78214") {
       has.Event = true;
       event.board = Event::Board::Unknown;
@@ -498,7 +477,7 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(architecture=GSU)
+    //SuperFX
     else if (arch == "GSU") {
       has.SuperFX = true;
 
@@ -522,7 +501,7 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(architecture=ARM6)
+    //ST018
     else if (arch == "ARM6") {
       has.ARMDSP = true;
 
@@ -545,9 +524,7 @@ bool Cartridge::load() {
             Game::Memory file;
             if(game.memory(file, m)) {
               if (openFileCallback(udata_v, file.name(), firmfile)) {
-                for (unsigned i = 0; i < (128 * 1024); ++i) {
-                  armdsp.programROM[i] = firmfile[i];
-                }
+                fill(armdsp.programROM, sizeof(armdsp.programROM), firmfile);
               }
             }
           }
@@ -555,9 +532,7 @@ bool Cartridge::load() {
             Game::Memory file;
             if(game.memory(file, m)) {
               if (openFileCallback(udata_v, file.name(), firmfile)) {
-                for (unsigned i = 0; i < (32 * 1024); ++i) {
-                  armdsp.dataROM[i] = firmfile[i];
-                }
+                fill(armdsp.dataROM, sizeof(armdsp.dataROM), firmfile);
               }
             }
           }
@@ -568,9 +543,7 @@ bool Cartridge::load() {
           if(game.memory(file, m)) {
             std::vector<uint8_t> sramfile;
             if (openFileCallback(udata_v, "save.ram", sramfile)) {
-              for (unsigned i = 0; i < (16 * 1024); ++i) {
-                armdsp.programRAM[i] = sramfile[i];
-              }
+              fill(armdsp.programRAM, sizeof(armdsp.programRAM), sramfile);
             }
             if (file.nonVolatile && m.architecture == "ARM6") {
               saves.push_back({"save.ram", armdsp.programRAM, 16 * 1024});
@@ -579,7 +552,7 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(architecture=HG51BS169)
+    //Cx4
     else if (arch == "HG51BS169") {
       for(unsigned& word : hitachidsp.dataROM) word = 0x000000;
       for(uint8_t& word : hitachidsp.dataRAM) word = 0x00;
@@ -599,10 +572,7 @@ bool Cartridge::load() {
         }
         else if (m.type == "RAM" && m.content == "Save") {
           has.SRAM = true;
-          loadMemory(hitachidsp.ram, m);
-          if (hitachidsp.ram.size()) {
-            saves.push_back({"save.ram", hitachidsp.ram.data(), hitachidsp.ram.size()});
-          }
+          loadMemory(hitachidsp.ram, m, true);
           loadMaps(m.maps, memfn(&HitachiDSP::readRAM, &hitachidsp), memfn(&HitachiDSP::writeRAM, &hitachidsp));
         }
         else if (m.type == "RAM" && m.content == "Data" && m.architecture == "HG51BS169") {
@@ -646,7 +616,7 @@ bool Cartridge::load() {
         loadMaps(p.maps, memfn(&HitachiDSP::readIO, &hitachidsp), memfn(&HitachiDSP::writeIO, &hitachidsp));
       }
     }
-    //processor(architecture=uPD7725)
+    //DSP-1, DSP-2, DSP-4
     else if (arch == "uPD7725") {
       for(unsigned& word : necdsp.programROM) word = 0x000000;
       for(uint16_t& word : necdsp.dataROM) word = 0x0000;
@@ -663,7 +633,7 @@ bool Cartridge::load() {
       bool failed = false;
 
       std::vector<uint8_t> prgfile;
-      if (openFileCallback(udata_v, ident + ".program.rom", prgfile)) {
+      if (openFileCallback(udata_v, ident + ".program.rom", prgfile) && prgfile.size() >= 2048 * 3) {
         for (unsigned i = 0; i < 2048; ++i) {
           necdsp.programROM[i] = prgfile[i * 3] |
             (prgfile[(i * 3) + 1] << 8) |
@@ -675,7 +645,7 @@ bool Cartridge::load() {
       }
 
       std::vector<uint8_t> datafile;
-      if (openFileCallback(udata_v, ident + ".data.rom", datafile)) {
+      if (openFileCallback(udata_v, ident + ".data.rom", datafile) && datafile.size() >= 1024 * 2) {
         for (unsigned i = 0; i < 1024; ++i) {
           necdsp.dataROM[i] = datafile[i * 2] | (datafile[(i * 2) + 1] << 8);
         }
@@ -710,7 +680,7 @@ bool Cartridge::load() {
         loadMaps(p.maps, memfn(&NECDSP::read, &necdsp), memfn(&NECDSP::write, &necdsp));
       }
     }
-   //processor(architecture=uPD96050)
+    //ST010, ST011
     else if (arch == "uPD96050") {
       for(unsigned& word : necdsp.programROM) word = 0x000000;
       for(uint16_t& word : necdsp.dataROM) word = 0x0000;
@@ -727,7 +697,7 @@ bool Cartridge::load() {
       bool failed = false;
 
       std::vector<uint8_t> prgfile;
-      if (openFileCallback(udata_v, ident + ".program.rom", prgfile)) {
+      if (openFileCallback(udata_v, ident + ".program.rom", prgfile) && prgfile.size() >= 16384 * 3) {
         for (unsigned i = 0; i < 16384; ++i) {
           necdsp.programROM[i] = prgfile[i * 3] |
             (prgfile[(i * 3) + 1] << 8) |
@@ -739,7 +709,7 @@ bool Cartridge::load() {
       }
 
       std::vector<uint8_t> datafile;
-      if (openFileCallback(udata_v, ident + ".data.rom", datafile)) {
+      if (openFileCallback(udata_v, ident + ".data.rom", datafile) && datafile.size() >= 2048 * 2) {
         for (unsigned i = 0; i < 2048; ++i) {
           necdsp.dataROM[i] = datafile[i * 2] | (datafile[(i * 2) + 1] << 8);
         }
@@ -771,7 +741,6 @@ bool Cartridge::load() {
       }
     }
 
-    //processor(identifier=SPC7110)
     if (id == "SPC7110") {
       has.SPC7110 = true;
 
@@ -795,7 +764,6 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(identifier=SDD1)
     else if (id == "SDD1") {
       has.SDD1 = true;
 
@@ -808,7 +776,6 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(identifier=OBC1)
     else if (id == "OBC1") {
       has.OBC1 = true;
 
@@ -823,8 +790,7 @@ bool Cartridge::load() {
     }
   }
 
-  //a slot behind a processor: the MCC has loaded its own already, and it is
-  //loaded once more here, as it always has been
+  //a slot behind a processor
   for (const Board::Processor& p : board.processors) {
     for (const Board::Slot& slot : p.mcu.slots) {
       if (slot.type == "BSMemory") loadBSMemory(slot);
@@ -837,9 +803,7 @@ bool Cartridge::load() {
       loadBSMemory(slot);
     }
     else if (slot.type == "SufamiTurbo") {
-      //slot(type=SufamiTurbo)[0]
       if (i == 0 && romCallback(udata_rom, ID::SufamiTurboA)) {
-        sufamiturboA.pathID = ID::SufamiTurboA;
         for (const Game::Memory& memory : slotSufamiTurboA.memoryList) {
           if (memory.type == "ROM" && memory.content == "Program") {
             sufamiturboA.rom.allocate(memory.size);
@@ -851,18 +815,14 @@ bool Cartridge::load() {
             sufamiturboA.ram.allocate(memory.size);
             std::vector<uint8_t> sramfile;
             if (openFileCallback(udata_v, "sufamiA.ram", sramfile)) {
-              for (unsigned n = 0; n < memory.size; ++n) {
-                sufamiturboA.ram.data()[n] = sramfile[n];
-              }
+              fill(sufamiturboA.ram.data(), sufamiturboA.ram.size(), sramfile);
             }
           }
         }
         loadMaps(slot.rom, sufamiturboA.rom);
         loadMaps(slot.ram, sufamiturboA.ram);
       }
-      //slot(type=SufamiTurbo)[1]
       else if (i == 1 && romCallback(udata_rom, ID::SufamiTurboB)) {
-        sufamiturboB.pathID = ID::SufamiTurboB;
         for (const Game::Memory& memory : slotSufamiTurboB.memoryList) {
           if (memory.type == "ROM" && memory.content == "Program") {
             sufamiturboB.rom.allocate(memory.size);
@@ -874,9 +834,7 @@ bool Cartridge::load() {
             sufamiturboB.ram.allocate(memory.size);
             std::vector<uint8_t> sramfile;
             if (openFileCallback(udata_v, "sufamiB.ram", sramfile)) {
-              for (unsigned n = 0; n < memory.size; ++n) {
-                sufamiturboB.ram.data()[n] = sramfile[n];
-              }
+              fill(sufamiturboB.ram.data(), sufamiturboB.ram.size(), sramfile);
             }
           }
         }
@@ -893,7 +851,6 @@ bool Cartridge::load() {
   has.DIP = board.dip;
 
   for (const Board::RTC& rtc : board.rtc) {
-    //rtc(manufacturer=Epson)
     if (rtc.manufacturer == "Epson") {
       has.EpsonRTC = true;
 
@@ -905,14 +862,11 @@ bool Cartridge::load() {
 
       if(!rtc.memory.empty() && game.memory(file, rtc.memory[0])) {
         std::vector<uint8_t> rtcfile;
-        if (openFileCallback(udata_v, "time.rtc", rtcfile)) {
-          uint8_t data[16] = {0};
-          for (unsigned i = 0; i < 16; ++i) data[i] = rtcfile[i];
-          epsonrtc.load(data);
+        if (openFileCallback(udata_v, "time.rtc", rtcfile) && rtcfile.size() >= 16) {
+          epsonrtc.load(rtcfile.data());
         }
       }
     }
-    //rtc(manufacturer=Sharp)
     else if (rtc.manufacturer == "Sharp") {
       has.SharpRTC = true;
 
@@ -924,10 +878,8 @@ bool Cartridge::load() {
 
       if(!rtc.memory.empty() && game.memory(file, rtc.memory[0])) {
         std::vector<uint8_t> rtcfile;
-        if (openFileCallback(udata_v, "time.rtc", rtcfile)) {
-          uint8_t data[16] = {0};
-          for (unsigned i = 0; i < 16; ++i) data[i] = rtcfile[i];
-          sharprtc.load(data);
+        if (openFileCallback(udata_v, "time.rtc", rtcfile) && rtcfile.size() >= 16) {
+          sharprtc.load(rtcfile.data());
         }
       }
     }
@@ -1018,12 +970,10 @@ void Cartridge::save() {
     }
 
     uint8_t data[16] = {0};
-    //rtc(manufacturer=Epson)
     if (rtc.manufacturer == "Epson") {
       epsonrtc.save(data);
       writeCallback(udata_wr, "time.rtc", data, 16);
     }
-    //rtc(manufacturer=Sharp)
     else if (rtc.manufacturer == "Sharp") {
       sharprtc.save(data);
       writeCallback(udata_wr, "time.rtc", data, 16);
@@ -1060,7 +1010,7 @@ void Cartridge::setRegion(std::string region) {
     forceRegion = region;
 }
 
-void Cartridge::setRomBSMemory(std::vector<uint8_t>& data, std::string&) {
+void Cartridge::setRomBSMemory(std::vector<uint8_t>& data) {
   slotBSMemory = {};
   slotBSMemory.prgrom = data;
 
@@ -1069,7 +1019,7 @@ void Cartridge::setRomBSMemory(std::vector<uint8_t>& data, std::string&) {
   }
 }
 
-void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string&) {
+void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data) {
   slotSufamiTurboA = {};
   slotSufamiTurboA.prgrom = data;
 
@@ -1080,7 +1030,7 @@ void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string&) {
   has.SufamiTurboSlotA = true;
 }
 
-void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data, std::string&) {
+void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data) {
   slotSufamiTurboB = {};
   slotSufamiTurboB.prgrom = data;
 
@@ -1093,11 +1043,11 @@ void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data, std::string&) {
 
 void Cartridge::setRomGameBoy(const uint8_t* data, size_t size) {
   icd.setRom(data, size);
-  slotGameBoy = {};
-  Game::knownInput(sha256_digest(data, size), slotGameBoy);
+  inputGameBoy = {};
+  Game::knownInput(sha256_digest(data, size), inputGameBoy);
 }
 
-void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string&) {
+void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data) {
   Heuristics::SuperFamicom heuristics = Heuristics::SuperFamicom(data);
   game = {};
 
@@ -1111,7 +1061,7 @@ void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string&) {
     game.title = heuristics.title();
   }
 
-  Game::knownInput(sha256, game);
+  Game::knownInput(sha256, game.input);
 
   if (heuristics.title() == "Satellaview BS-X" && data.size() >= 0x100000) {
     //BS-X: Sore wa Namae o Nusumareta Machi no Monogatari (JPN) (1.1)

@@ -262,24 +262,24 @@ void Bsnes::setRomLoadCallback(void *ptr, bool (*cb)(void*, unsigned)) {
   SuperFamicom::cartridge.setRomCallback(ptr, cb);
 }
 
-void Bsnes::setRomBSMemory(std::vector<uint8_t>& data, std::string& loc) {
-  SuperFamicom::cartridge.setRomBSMemory(data, loc);
+void Bsnes::setRomBSMemory(std::vector<uint8_t>& data) {
+  SuperFamicom::cartridge.setRomBSMemory(data);
 }
 
 void Bsnes::setRomGB(const uint8_t *data, size_t size) {
   SuperFamicom::cartridge.setRomGameBoy(data, size);
 }
 
-void Bsnes::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string& loc) {
-  SuperFamicom::cartridge.setRomSufamiTurboA(data, loc);
+void Bsnes::setRomSufamiTurboA(std::vector<uint8_t>& data) {
+  SuperFamicom::cartridge.setRomSufamiTurboA(data);
 }
 
-void Bsnes::setRomSufamiTurboB(std::vector<uint8_t>& data, std::string& loc) {
-  SuperFamicom::cartridge.setRomSufamiTurboB(data, loc);
+void Bsnes::setRomSufamiTurboB(std::vector<uint8_t>& data) {
+  SuperFamicom::cartridge.setRomSufamiTurboB(data);
 }
 
-void Bsnes::setRomSuperFamicom(std::vector<uint8_t>& data, std::string& loc) {
-  SuperFamicom::cartridge.setRomSuperFamicom(data, loc);
+void Bsnes::setRomSuperFamicom(std::vector<uint8_t>& data) {
+  SuperFamicom::cartridge.setRomSuperFamicom(data);
 }
 
 void Bsnes::setWriteCallback(void *ptr, void (*cb)(void*, std::string, const uint8_t*, unsigned)) {

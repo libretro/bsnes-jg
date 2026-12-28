@@ -84,7 +84,6 @@ bool HitachiDSP::addressROM(unsigned& address) const {
 uint8_t HitachiDSP::readROM(unsigned address, uint8_t data) {
   if(!busy()) {
     address = bus.mirror(address, rom.size());
-  //if(Roms == 2 && mmio.r1f52 == 1 && address >= (nall::round(rom.size()) >> 1)) return 0x00;
     return rom.read(address, data);
   }
   //DSP has the bus acquired: CPU reads from 00:ffc0-ffff return IO registers (including reset vector overrides)

@@ -20,17 +20,18 @@
 
 #pragma once
 
+#include <functional>
+#include <string>
 #include <utility>
 #include <vector>
 
-#include "emulator.hpp"
+#include "database.hpp"
 #include "memory.hpp"
 #include "serializer.hpp"
 
 namespace SuperFamicom {
 
 struct Cartridge {
-  unsigned pathID() const;
   std::string region() const;
   std::string headerTitle() const;
   Game::Input input() const;
@@ -49,17 +50,16 @@ struct Cartridge {
 
   void setRegion(std::string);
 
-  void setRomBSMemory(std::vector<uint8_t>&, std::string&);
+  void setRomBSMemory(std::vector<uint8_t>&);
   void setRomGameBoy(const uint8_t*, size_t);
-  void setRomSufamiTurboA(std::vector<uint8_t>&, std::string&);
-  void setRomSufamiTurboB(std::vector<uint8_t>&, std::string&);
-  void setRomSuperFamicom(std::vector<uint8_t>&, std::string&);
+  void setRomSufamiTurboA(std::vector<uint8_t>&);
+  void setRomSufamiTurboB(std::vector<uint8_t>&);
+  void setRomSuperFamicom(std::vector<uint8_t>&);
 
   ReadableMemory rom;
   WritableMemory ram;
 
   struct Information {
-    unsigned pathID = 0;
     std::string region;
     std::string sha256;
   } information;

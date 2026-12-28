@@ -292,7 +292,7 @@ static uint8_t addon = 0;
 
 static struct Location {
     std::string location;
-} bsMemory, superFamicom, sufamiTurboA, sufamiTurboB;
+} superFamicom;
 
 static void logCallback(void*, int level, std::string& text) {
     jg_cb_log(level, text.c_str());
@@ -756,13 +756,13 @@ static bool loadRom(void*, unsigned id) {
             rom.erase(rom.begin(), rom.begin() + 512);
         }
 
-        Bsnes::setRomSuperFamicom(rom, superFamicom.location);
+        Bsnes::setRomSuperFamicom(rom);
         return true;
     }
     else if (id == Bsnes::GameType::BSX) {
         std::vector<uint8_t> rom = bufToVec(gameinfo.data, gameinfo.size);
         if (rom.size() < 0x8000) return false;
-        Bsnes::setRomBSMemory(rom, bsMemory.location);
+        Bsnes::setRomBSMemory(rom);
         return true;
     }
     else if (id == Bsnes::GameType::SufamiTurboA) {
@@ -774,7 +774,7 @@ static bool loadRom(void*, unsigned id) {
             rom = bufToVec(gameinfo.data, gameinfo.size);
 
         if (rom.size() < 0x20000) return false;
-        Bsnes::setRomSufamiTurboA(rom, sufamiTurboA.location);
+        Bsnes::setRomSufamiTurboA(rom);
         return true;
     }
     else if (id == Bsnes::GameType::SufamiTurboB) {
@@ -783,7 +783,7 @@ static bool loadRom(void*, unsigned id) {
 
         std::vector<uint8_t> rom = bufToVec(gameinfo.data, gameinfo.size);
         if (rom.size() < 0x20000) return false;
-        Bsnes::setRomSufamiTurboB(rom, sufamiTurboB.location);
+        Bsnes::setRomSufamiTurboB(rom);
         return true;
     }
     return false;
@@ -896,7 +896,6 @@ int jg_game_load(void) {
         }
 
         superFamicom.location = std::string(addoninfo.path);
-        bsMemory.location = std::string(gameinfo.path);
         addon = 2;
     }
     else if (ext == "st") {
@@ -908,14 +907,6 @@ int jg_game_load(void) {
         }
 
         superFamicom.location = std::string(addoninfo.path);
-
-        if (sufamiinfo.size) {
-            sufamiTurboA.location = std::string(sufamiinfo.path);
-            sufamiTurboB.location = std::string(gameinfo.path);
-        }
-        else {
-            sufamiTurboA.location = std::string(gameinfo.path);
-        }
         addon = 3;
     }
     else {
