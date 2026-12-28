@@ -28,7 +28,6 @@
 #include <sstream>
 
 #include "database.hpp"
-#include "logger.hpp"
 #include "settings.hpp"
 
 namespace SuperFamicom {
@@ -5589,7 +5588,6 @@ void SuperFamicom::game(::SuperFamicom::Game& game) const {
 
   game.title = title();
   game.region = region();
-  game.revision = revision();
   game.board = board();
 
   std::string board = this->board();
@@ -5682,45 +5680,6 @@ std::string SuperFamicom::region() const {
     default:
       return "PAL";
   }
-}
-
-std::string SuperFamicom::revision() const {
-  std::string revision;
-
-  char A = data[headerAddress + 0x02];  //game type
-  char B = data[headerAddress + 0x03];  //game code
-  char C = data[headerAddress + 0x04];  //game code
-  char D = data[headerAddress + 0x05];  //region code (new; sometimes ambiguous)
-  //auto E = data[headerAddress + 0x29];  //region code (old) // TODO - why unused?
-  char F = data[headerAddress + 0x2b] + '0';  //revision code
-
-  auto valid = [](char n) { return (n >= '0' && n <= '9') || (n >= 'A' && n <= 'Z'); };
-  if(data[headerAddress + 0x2a] == 0x33 && valid(A) && valid(B) && valid(C) && valid(D)) {
-    std::string code; code = A; code += B; code += C; code += D;
-    switch(D) {
-      case 'B': revision = "SNS-"  + code + "-" + F; break;
-      case 'C': revision = "SNSN-" + code + "-" + F; break;
-      case 'D': revision = "SNSP-" + code + "-" + F; break;
-      case 'E': revision = "SNS-"  + code + "-" + F; break;
-      case 'F': revision = "SNSP-" + code + "-" + F; break;
-      case 'H': revision = "SNSP-" + code + "-" + F; break;
-      case 'I': revision = "SNSP-" + code + "-" + F; break;
-      case 'J': revision = "SHVC-" + code + "-" + F; break;
-      case 'K': revision = "SNSN-" + code + "-" + F; break;
-      case 'N': revision = "SNS-"  + code + "-" + F; break;
-      case 'P': revision = "SNSP-" + code + "-" + F; break;
-      case 'S': revision = "SNSP-" + code + "-" + F; break;
-      case 'U': revision = "SNSP-" + code + "-" + F; break;
-      case 'X': revision = "SNSP-" + code + "-" + F; break;
-      default: logger.log(Logger::WRN, std::string("Invalid Revision Code: ") + D + "\n"); break;
-    }
-  }
-
-  if (revision.empty()) {
-    std::string code; code = F;
-    revision = "1." + code;
-  }
-  return revision;
 }
 
 //format: [slot]-[coprocessor]-[mapper]-[ram]-[rtc]
@@ -6010,11 +5969,6 @@ unsigned SuperFamicom::expansionRamSize() const {
     return 0x8000;
   }
   return 0;
-}
-
-bool SuperFamicom::nonVolatile() const {
-  unsigned cartridgeTypeLo = data[headerAddress + 0x26] & 15;
-  return cartridgeTypeLo == 0x2 || cartridgeTypeLo == 0x5 || cartridgeTypeLo == 0x6;
 }
 
 unsigned SuperFamicom::size() const {

@@ -59,7 +59,6 @@ struct Game {
 
   std::string title;
   std::string region;
-  std::string revision;
   std::string board;
   std::vector<uint8_t> prgrom;
   std::vector<uint8_t> datarom;
@@ -156,7 +155,6 @@ struct SuperFamicom {
 
   void game(::SuperFamicom::Game&) const;
   std::string region() const;
-  std::string revision() const;
   std::string board() const;
   std::string title() const;
   std::string serial() const;
@@ -167,7 +165,6 @@ struct SuperFamicom {
   unsigned firmwareRomSize() const;
   unsigned ramSize() const;
   unsigned expansionRamSize() const;
-  bool nonVolatile() const;
 
 private:
   unsigned size() const;
