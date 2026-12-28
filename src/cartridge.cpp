@@ -415,10 +415,6 @@ bool Cartridge::load() {
           loadMemory(mcc.psram, m, true);
         }
       }
-
-      for (const Board::Slot& s : p.mcu.slots) {
-        loadBSMemory(s);
-      }
     }
 
     //processor(architecture=W65C816S)
@@ -811,8 +807,7 @@ bool Cartridge::load() {
     }
   }
 
-  //a slot behind a processor: the MCC has loaded its own already, and it is
-  //loaded once more here, as it always has been
+  //a slot behind a processor
   for (const Board::Processor& p : board.processors) {
     for (const Board::Slot& slot : p.mcu.slots) {
       if (slot.type == "BSMemory") loadBSMemory(slot);
