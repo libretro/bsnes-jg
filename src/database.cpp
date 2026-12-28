@@ -5530,9 +5530,6 @@ void SufamiTurbo::game(::SuperFamicom::Game& game) const {
 
 SuperFamicom::SuperFamicom(std::vector<uint8_t>& dat) : data(dat) {
   if((size() & 0x7fff) == 512) {
-    //remove header if present
-    //nall::memory::move(&dat[0], &dat[512], size() - 512);
-    //dat.resize(size() - 512);
     dat.erase(dat.begin(), dat.begin() + 512);
   }
 

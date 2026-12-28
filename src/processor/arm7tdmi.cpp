@@ -295,7 +295,6 @@ void ARM7TDMI::exception(unsigned mode, uint32_t address) {
 void ARM7TDMI::armInitialize() {
   #define pattern(s) \
     std::integral_constant<uint32_t, s>::value
-    //std::integral_constant<uint32_t, nall::test(s)>::value
 
   #define bit1(value, index) (value >> index & 1)
   #define bits(value, lo, hi) (value >> lo & ((1ull << (hi - lo + 1)) - 1))
