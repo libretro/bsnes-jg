@@ -366,18 +366,7 @@ bool Cartridge::load() {
   if (!loadBoard(game.board))
     return false;
 
-  if(region() == "Auto") {
-    std::string regstr = game.region.substr(game.region.length() - 3, game.region.length());
-    if (regstr == "BRA" || regstr == "CAN" || regstr == "HKG" ||
-        regstr == "JPN" || regstr == "KOR" || regstr == "LTN" ||
-        regstr == "ROC" || regstr == "USA" || (!game.region.rfind("SHVC-", 0))
-        || game.region == "NTSC") {
-      information.region = "NTSC";
-    }
-    else {
-      information.region = "PAL";
-    }
-  }
+  if(region() == "Auto") information.region = game.region;
 
   for (const Board::Memory& m : board.memory) {
     //memory(type=ROM,content=Program)
