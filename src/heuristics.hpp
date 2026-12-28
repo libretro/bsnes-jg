@@ -48,7 +48,6 @@ struct SuperFamicom {
 
   void game(::SuperFamicom::Game&) const;
   std::string region() const;
-  std::string videoRegion() const;
   std::string revision() const;
   std::string board() const;
   std::string title() const;

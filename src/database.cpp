@@ -5643,58 +5643,6 @@ std::string SuperFamicom::region() const {
   //Unlicensed software (homebrew, ROM hacks, etc) often change the standard region code,
   //and then neglect to change the extended header region code. Thanks to that, we can't
   //decode and display the full game serial + region code.
-  return videoRegion();
-
-  // This is commented because it is never actually called
-  /*string region;
-
-  char A = data[headerAddress + 0x02];  //game type
-  char B = data[headerAddress + 0x03];  //game code
-  char C = data[headerAddress + 0x04];  //game code
-  char D = data[headerAddress + 0x05];  //region code (new; sometimes ambiguous)
-  auto E = data[headerAddress + 0x29];  //region code (old)
-
-  auto valid = [](char n) { return (n >= '0' && n <= '9') || (n >= 'A' && n <= 'Z'); };
-  if(data[headerAddress + 0x2a] == 0x33 && valid(A) && valid(B) & valid(C) & valid(D)) {
-    nall::string code{A, B, C, D};
-    if(D == 'B') region = {"SNS-",  code, "-BRA"};
-    if(D == 'C') region = {"SNSN-", code, "-ROC"};
-    if(D == 'D') region = {"SNSP-", code, "-NOE"};
-    if(D == 'E') region = {"SNS-",  code, "-USA"};
-    if(D == 'F') region = {"SNSP-", code, "-FRA"};
-    if(D == 'H') region = {"SNSP-", code, "-HOL"};
-    if(D == 'I') region = {"SNSP-", code, "-ITA"};
-    if(D == 'J') region = {"SHVC-", code, "-JPN"};
-    if(D == 'K') region = {"SNSN-", code, "-KOR"};
-    if(D == 'N') region = {"SNS-",  code, "-CAN"};
-    if(D == 'P') region = {"SNSP-", code, "-EUR"};
-    if(D == 'S') region = {"SNSP-", code, "-ESP"};
-    if(D == 'U') region = {"SNSP-", code, "-AUS"};
-    if(D == 'X') region = {"SNSP-", code, "-SCN"};
-  }
-
-  if(!region) {
-    if(E == 0x00) region = {"JPN"};
-    if(E == 0x01) region = {"USA"};
-    if(E == 0x02) region = {"EUR"};
-    if(E == 0x03) region = {"SCN"};
-    if(E == 0x06) region = {"FRA"};
-    if(E == 0x07) region = {"HOL"};
-    if(E == 0x08) region = {"ESP"};
-    if(E == 0x09) region = {"NOE"};
-    if(E == 0x0a) region = {"ITA"};
-    if(E == 0x0b) region = {"ROC"};
-    if(E == 0x0d) region = {"KOR"};
-    if(E == 0x0f) region = {"CAN"};
-    if(E == 0x10) region = {"BRA"};
-    if(E == 0x11) region = {"AUS"};
-    if(E == 0x12) region = {"SCN"};
-  }
-
-  return region ? region : "NTSC";*/
-}
-
-std::string SuperFamicom::videoRegion() const {
   switch(data[headerAddress + 0x29]) {
     case 0x00: //JPN
     case 0x01: //USA
