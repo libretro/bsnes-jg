@@ -72,7 +72,6 @@ struct SA1 : Processor::WDC65816, Thread {
   inline uint8_t read(unsigned) override;
   inline void write(unsigned, uint8_t) override;
   uint8_t readVBR(unsigned, uint8_t = 0);
-  uint8_t readDisassembler(unsigned);
 
   uint8_t readIOCPU(unsigned, uint8_t);
   uint8_t readIOSA1(unsigned, uint8_t);

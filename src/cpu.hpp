@@ -94,7 +94,6 @@ struct CPU : Processor::WDC65816, Thread, PPUcounter {
   void idle() override;
   uint8_t read(unsigned) override;
   void write(unsigned, uint8_t) override;
-  uint8_t readDisassembler(unsigned);
 
   uint8_t readRAM(unsigned, uint8_t);
   uint8_t readAPU(unsigned, uint8_t);

@@ -159,13 +159,6 @@ bool Controller::iobit() {
   return 0; // unreachable
 }
 
-void Controller::iobit(bool data) {
-  switch(port) {
-    case ID::Port::Controller1: bus.write(0x4201, (cpu.pio() & ~0x40) | (data << 6)); break;
-    case ID::Port::Controller2: bus.write(0x4201, (cpu.pio() & ~0x80) | (data << 7)); break;
-  }
-}
-
 void ControllerPort::connect(unsigned deviceID, void *ptr, int (*cb)(const void*, unsigned, unsigned)) {
   if(system.loaded()) {
     delete device;

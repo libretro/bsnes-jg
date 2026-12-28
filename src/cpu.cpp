@@ -440,10 +440,6 @@ void CPU::write(unsigned address, uint8_t data) {
   status.quietPosition = 0;
 }
 
-uint8_t CPU::readDisassembler(unsigned address) {
-  return bus.read(address, r.mdr);
-}
-
 uint8_t CPU::readRAM(unsigned addr, uint8_t data) {
   if (data) {}
   return wram[addr];

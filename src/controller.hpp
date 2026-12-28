@@ -40,7 +40,6 @@ struct Controller {
   virtual ~Controller();
 
   bool iobit();
-  void iobit(bool);
 
   void setPoll(void *ptr, int (*cb)(const void*, unsigned, unsigned)) {
     udata = ptr;
