@@ -32,7 +32,6 @@
 namespace SuperFamicom {
 
 struct Cartridge {
-  unsigned pathID() const;
   std::string region() const;
   std::string headerTitle() const;
   Game::Input input() const;
@@ -61,7 +60,6 @@ struct Cartridge {
   WritableMemory ram;
 
   struct Information {
-    unsigned pathID = 0;
     std::string region;
     std::string sha256;
   } information;

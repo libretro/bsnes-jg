@@ -27,7 +27,6 @@ struct SufamiTurboCartridge {
   void power();
   void serialize(serializer&);
 
-  unsigned pathID = 0;
   ReadableMemory rom;
   WritableMemory ram;
 };

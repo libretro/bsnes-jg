@@ -184,7 +184,6 @@ static std::string firmware() {
   return {};
 }
 
-unsigned Cartridge::pathID() const { return information.pathID; }
 std::string Cartridge::region() const { return information.region; }
 std::string Cartridge::headerTitle() const { return game.title; }
 Game::Input Cartridge::input() const { return has.ICD ? inputGameBoy : game.input; }
@@ -266,8 +265,6 @@ void Cartridge::loadBSMemory(const Board::Slot& slot) {
   has.BSMemorySlot = true;
 
   if(romCallback(udata_rom, ID::BSMemory)) {
-    bsmemory.pathID = ID::BSMemory;
-
     if (!slotBSMemory.memoryList.empty() && slotBSMemory.memoryList[0]) {
       const Game::Memory& memory = slotBSMemory.memoryList[0];
       bsmemory.ROM = memory.type == "ROM";
@@ -363,8 +360,6 @@ bool Cartridge::load() {
   //a game that was not recognized has no board
   if(!romCallback(udata_rom, ID::SuperFamicom) || game.board.empty())
     return false;
-
-  information.pathID = ID::SuperFamicom;
 
   // If there is no such board, it is not supported
   if (!loadBoard(game.board))
@@ -809,7 +804,6 @@ bool Cartridge::load() {
     }
     else if (slot.type == "SufamiTurbo") {
       if (i == 0 && romCallback(udata_rom, ID::SufamiTurboA)) {
-        sufamiturboA.pathID = ID::SufamiTurboA;
         for (const Game::Memory& memory : slotSufamiTurboA.memoryList) {
           if (memory.type == "ROM" && memory.content == "Program") {
             sufamiturboA.rom.allocate(memory.size);
@@ -829,7 +823,6 @@ bool Cartridge::load() {
         loadMaps(slot.ram, sufamiturboA.ram);
       }
       else if (i == 1 && romCallback(udata_rom, ID::SufamiTurboB)) {
-        sufamiturboB.pathID = ID::SufamiTurboB;
         for (const Game::Memory& memory : slotSufamiTurboB.memoryList) {
           if (memory.type == "ROM" && memory.content == "Program") {
             sufamiturboB.rom.allocate(memory.size);
