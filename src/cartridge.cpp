@@ -580,10 +580,7 @@ bool Cartridge::load() {
         }
         else if (m.type == "RAM" && m.content == "Save") {
           has.SRAM = true;
-          loadMemory(hitachidsp.ram, m);
-          if (hitachidsp.ram.size()) {
-            saves.push_back({"save.ram", hitachidsp.ram.data(), hitachidsp.ram.size()});
-          }
+          loadMemory(hitachidsp.ram, m, true);
           loadMaps(m.maps, memfn(&HitachiDSP::readRAM, &hitachidsp), memfn(&HitachiDSP::writeRAM, &hitachidsp));
         }
         else if (m.type == "RAM" && m.content == "Data" && m.architecture == "HG51BS169") {
