@@ -730,8 +730,7 @@ static bool loadRom(void*, unsigned id) {
         if ((rom.size() & 0x7fff) == 512) // remove copier header
             rom.erase(rom.begin(), rom.begin() + 512);
 
-        std::string loc(cartinfo[0].path);
-        Bsnes::setRomSuperFamicom(rom, loc);
+        Bsnes::setRomSuperFamicom(rom);
         return true;
     }
     else if (id == Bsnes::GameType::BSX) {
@@ -739,8 +738,7 @@ static bool loadRom(void*, unsigned id) {
         if (rom.size() < 0x8000)
             return false;
 
-        std::string loc(cartinfo[0].path);
-        Bsnes::setRomBSMemory(rom, loc);
+        Bsnes::setRomBSMemory(rom);
         return true;
     }
     else if (id == Bsnes::GameType::SufamiTurboA) {
@@ -748,8 +746,7 @@ static bool loadRom(void*, unsigned id) {
         if (rom.size() < 0x20000)
             return false;
 
-        std::string loc(cartinfo[0].path);
-        Bsnes::setRomSufamiTurboA(rom, loc);
+        Bsnes::setRomSufamiTurboA(rom);
         return true;
     }
     else if (id == Bsnes::GameType::SufamiTurboB) {
@@ -757,8 +754,7 @@ static bool loadRom(void*, unsigned id) {
         if (rom.size() < 0x20000)
             return false;
 
-        std::string loc(cartinfo[1].path);
-        Bsnes::setRomSufamiTurboB(rom, loc);
+        Bsnes::setRomSufamiTurboB(rom);
         return true;
     }
     return false;
