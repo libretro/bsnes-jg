@@ -5599,8 +5599,7 @@ void SuperFamicom::game(::SuperFamicom::Game& game) const {
     game.memoryList.push_back(memory("RAM", size, "Save"));
   }
 
-  if(0) {
-  } else if(btokens[0] == "ARM") {
+  if(btokens[0] == "ARM") {
     game.memoryList.push_back(memory("ROM", 0x20000, "Program", "SETA", "ARM6", firmwareARM()));
     game.memoryList.push_back(memory("ROM", 0x8000, "Data", "SETA", "ARM6", firmwareARM()));
     game.memoryList.push_back(memory("RAM", 0x4000, "Data", "SETA", "ARM6", firmwareARM(), false));
