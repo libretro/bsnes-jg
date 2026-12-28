@@ -31,12 +31,13 @@ namespace SuperFamicom {
 //what a cartridge is, from the database or from its header
 struct Game {
   struct Memory;
+  struct Input;
 
   bool memory(Game::Memory&, const Game::Memory&);
 
   //fill in a game known by its sha256; false if it is not
   static bool superFamicom(const std::string&, Game&);
-  static bool knownInput(const std::string&, Game&);
+  static bool knownInput(const std::string&, Game::Input&);
   static bool bsMemory(const std::string&, Game&);
   static bool sufamiTurbo(const std::string&, Game&);
 

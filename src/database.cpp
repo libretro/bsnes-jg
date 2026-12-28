@@ -5482,15 +5482,15 @@ bool Game::superFamicom(const std::string& sha256, Game& game) {
   return true;
 }
 
-bool Game::knownInput(const std::string& sha256, Game& game) {
+bool Game::knownInput(const std::string& sha256, Game::Input& input) {
   for (const auto& entry : inputs) {
     if (sha256 != entry.sha256) continue;
 
-    game.input.device[0] = entry.device[0];
-    game.input.device[1] = entry.device[1];
-    game.input.players = entry.players;
-    game.input.x = entry.x;
-    game.input.y = entry.y;
+    input.device[0] = entry.device[0];
+    input.device[1] = entry.device[1];
+    input.players = entry.players;
+    input.x = entry.x;
+    input.y = entry.y;
     return true;
   }
 
