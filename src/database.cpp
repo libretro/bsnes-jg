@@ -1283,8 +1283,8 @@ enum : uint8_t {
   Parts,
 };
 
-//in the order of the names above: a memory, or with no type an oscillator,
-//whose size is then its frequency
+//in the order of the names above: each is a memory, or an oscillator with
+//nothing but a frequency
 const struct {
   const char* type;
   unsigned size;
@@ -1293,62 +1293,63 @@ const struct {
   const char* architecture;
   const char* identifier;
   bool nonVolatile;
+  unsigned frequency;
 } parts[] = {
-  {"", 0, "", "", "", "", false},  //End
-  {"ROM", 0x40000, "Program", "", "", "", true},  //Rom2Mbit
-  {"ROM", 0x60000, "Program", "", "", "", true},  //Rom3Mbit
-  {"ROM", 0x80000, "Program", "", "", "", true},  //Rom4Mbit
-  {"ROM", 0xe0000, "Program", "", "", "", true},  //Rom7Mbit
-  {"ROM", 0x100000, "Program", "", "", "", true},  //Rom8Mbit
-  {"ROM", 0x140000, "Program", "", "", "", true},  //Rom10Mbit
-  {"ROM", 0x180000, "Program", "", "", "", true},  //Rom12Mbit
-  {"ROM", 0x1e0000, "Program", "", "", "", true},  //Rom15Mbit
-  {"ROM", 0x200000, "Program", "", "", "", true},  //Rom16Mbit
-  {"ROM", 0x280000, "Program", "", "", "", true},  //Rom20Mbit
-  {"ROM", 0x2e0000, "Program", "", "", "", true},  //Rom23Mbit
-  {"ROM", 0x300000, "Program", "", "", "", true},  //Rom24Mbit
-  {"ROM", 0x400000, "Program", "", "", "", true},  //Rom32Mbit
-  {"ROM", 0x600000, "Program", "", "", "", true},  //Rom48Mbit
-  {"ROM", 0x400000, "Data", "", "", "", true},  //DataRom32Mbit
-  {"ROM", 0x80000, "Level-1", "", "", "", true},  //Level1Rom4Mbit
-  {"ROM", 0x80000, "Level-2", "", "", "", true},  //Level2Rom4Mbit
-  {"ROM", 0x80000, "Level-3", "", "", "", true},  //Level3Rom4Mbit
-  {"ROM", 0x100000, "Level-3", "", "", "", true},  //Level3Rom8Mbit
-  {"RAM", 0x800, "Save", "", "", "", true},  //Ram16Kbit
-  {"RAM", 0x2000, "Save", "", "", "", false},  //Ram64KbitVolatile
-  {"RAM", 0x2000, "Save", "", "", "", true},  //Ram64Kbit
-  {"RAM", 0x8000, "Save", "", "", "", false},  //Ram256KbitVolatile
-  {"RAM", 0x8000, "Save", "", "", "", true},  //Ram256Kbit
-  {"RAM", 0x10000, "Save", "", "", "", false},  //Ram512KbitVolatile
-  {"RAM", 0x10000, "Save", "", "", "", true},  //Ram512Kbit
-  {"RAM", 0x80000, "Download", "", "", "", true},  //DownloadRam4Mbit
-  {"RAM", 0x800, "Internal", "", "", "", false},  //InternalRam16KbitVolatile
-  {"RAM", 0xc00, "Data", "Hitachi", "HG51BS169", "Cx4", false},  //Cx4Ram
-  {"ROM", 0xc00, "Data", "Hitachi", "HG51BS169", "Cx4", true},  //Cx4Data
-  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP1", false},  //DSP1Ram
-  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP1", true},  //DSP1Program
-  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP1", true},  //DSP1Data
-  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP1B", false},  //DSP1BRam
-  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP1B", true},  //DSP1BProgram
-  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP1B", true},  //DSP1BData
-  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP2", false},  //DSP2Ram
-  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP2", true},  //DSP2Program
-  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP2", true},  //DSP2Data
-  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP4", false},  //DSP4Ram
-  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP4", true},  //DSP4Program
-  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP4", true},  //DSP4Data
-  {"RTC", 0x10, "Time", "Epson", "", "RTC4513", true},  //RTC4513Time
-  {"ROM", 0x100, "Boot", "Nintendo", "SM83", "SGB1", true},  //SGB1Boot
-  {"ROM", 0x100, "Boot", "Nintendo", "SM83", "SGB2", true},  //SGB2Boot
-  {"ROM", 0xc000, "Program", "NEC", "uPD96050", "ST010", true},  //ST010Program
-  {"ROM", 0x1000, "Data", "NEC", "uPD96050", "ST010", true},  //ST010Data
-  {"RAM", 0x1000, "Data", "NEC", "uPD96050", "ST010", true},  //ST010Ram
-  {"", 7600000, "", "", "", "", false},  //Osc7600000
-  {"", 8000000, "", "", "", "", false},  //Osc8000000
-  {"", 11000000, "", "", "", "", false},  //Osc11000000
-  {"", 20000000, "", "", "", "", false},  //Osc20000000
-  {"", 20971520, "", "", "", "", false},  //Osc20971520
-  {"", 21440000, "", "", "", "", false},  //Osc21440000
+  {"", 0, "", "", "", "", false, 0},  //End
+  {"ROM", 0x40000, "Program", "", "", "", true, 0},  //Rom2Mbit
+  {"ROM", 0x60000, "Program", "", "", "", true, 0},  //Rom3Mbit
+  {"ROM", 0x80000, "Program", "", "", "", true, 0},  //Rom4Mbit
+  {"ROM", 0xe0000, "Program", "", "", "", true, 0},  //Rom7Mbit
+  {"ROM", 0x100000, "Program", "", "", "", true, 0},  //Rom8Mbit
+  {"ROM", 0x140000, "Program", "", "", "", true, 0},  //Rom10Mbit
+  {"ROM", 0x180000, "Program", "", "", "", true, 0},  //Rom12Mbit
+  {"ROM", 0x1e0000, "Program", "", "", "", true, 0},  //Rom15Mbit
+  {"ROM", 0x200000, "Program", "", "", "", true, 0},  //Rom16Mbit
+  {"ROM", 0x280000, "Program", "", "", "", true, 0},  //Rom20Mbit
+  {"ROM", 0x2e0000, "Program", "", "", "", true, 0},  //Rom23Mbit
+  {"ROM", 0x300000, "Program", "", "", "", true, 0},  //Rom24Mbit
+  {"ROM", 0x400000, "Program", "", "", "", true, 0},  //Rom32Mbit
+  {"ROM", 0x600000, "Program", "", "", "", true, 0},  //Rom48Mbit
+  {"ROM", 0x400000, "Data", "", "", "", true, 0},  //DataRom32Mbit
+  {"ROM", 0x80000, "Level-1", "", "", "", true, 0},  //Level1Rom4Mbit
+  {"ROM", 0x80000, "Level-2", "", "", "", true, 0},  //Level2Rom4Mbit
+  {"ROM", 0x80000, "Level-3", "", "", "", true, 0},  //Level3Rom4Mbit
+  {"ROM", 0x100000, "Level-3", "", "", "", true, 0},  //Level3Rom8Mbit
+  {"RAM", 0x800, "Save", "", "", "", true, 0},  //Ram16Kbit
+  {"RAM", 0x2000, "Save", "", "", "", false, 0},  //Ram64KbitVolatile
+  {"RAM", 0x2000, "Save", "", "", "", true, 0},  //Ram64Kbit
+  {"RAM", 0x8000, "Save", "", "", "", false, 0},  //Ram256KbitVolatile
+  {"RAM", 0x8000, "Save", "", "", "", true, 0},  //Ram256Kbit
+  {"RAM", 0x10000, "Save", "", "", "", false, 0},  //Ram512KbitVolatile
+  {"RAM", 0x10000, "Save", "", "", "", true, 0},  //Ram512Kbit
+  {"RAM", 0x80000, "Download", "", "", "", true, 0},  //DownloadRam4Mbit
+  {"RAM", 0x800, "Internal", "", "", "", false, 0},  //InternalRam16KbitVolatile
+  {"RAM", 0xc00, "Data", "Hitachi", "HG51BS169", "Cx4", false, 0},  //Cx4Ram
+  {"ROM", 0xc00, "Data", "Hitachi", "HG51BS169", "Cx4", true, 0},  //Cx4Data
+  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP1", false, 0},  //DSP1Ram
+  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP1", true, 0},  //DSP1Program
+  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP1", true, 0},  //DSP1Data
+  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP1B", false, 0},  //DSP1BRam
+  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP1B", true, 0},  //DSP1BProgram
+  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP1B", true, 0},  //DSP1BData
+  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP2", false, 0},  //DSP2Ram
+  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP2", true, 0},  //DSP2Program
+  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP2", true, 0},  //DSP2Data
+  {"RAM", 0x200, "Data", "NEC", "uPD7725", "DSP4", false, 0},  //DSP4Ram
+  {"ROM", 0x1800, "Program", "NEC", "uPD7725", "DSP4", true, 0},  //DSP4Program
+  {"ROM", 0x800, "Data", "NEC", "uPD7725", "DSP4", true, 0},  //DSP4Data
+  {"RTC", 0x10, "Time", "Epson", "", "RTC4513", true, 0},  //RTC4513Time
+  {"ROM", 0x100, "Boot", "Nintendo", "SM83", "SGB1", true, 0},  //SGB1Boot
+  {"ROM", 0x100, "Boot", "Nintendo", "SM83", "SGB2", true, 0},  //SGB2Boot
+  {"ROM", 0xc000, "Program", "NEC", "uPD96050", "ST010", true, 0},  //ST010Program
+  {"ROM", 0x1000, "Data", "NEC", "uPD96050", "ST010", true, 0},  //ST010Data
+  {"RAM", 0x1000, "Data", "NEC", "uPD96050", "ST010", true, 0},  //ST010Ram
+  {"", 0, "", "", "", "", false, 7600000},  //Osc7600000
+  {"", 0, "", "", "", "", false, 8000000},  //Osc8000000
+  {"", 0, "", "", "", "", false, 11000000},  //Osc11000000
+  {"", 0, "", "", "", "", false, 20000000},  //Osc20000000
+  {"", 0, "", "", "", "", false, 20971520},  //Osc20971520
+  {"", 0, "", "", "", "", false, 21440000},  //Osc21440000
 };
 
 static_assert(sizeof(parts) / sizeof(parts[0]) == Parts, "a part has a name and a line in parts[]");
@@ -5452,8 +5453,8 @@ static bool find(const Entry* entry, const Entry* end, const std::string& sha256
     for (const uint8_t n : entry->parts) {
       if (n == End) break;
 
-      if (!parts[n].type[0]) {
-        game.oscillatorList.push_back({parts[n].size});
+      if (parts[n].frequency) {
+        game.oscillatorList.push_back({parts[n].frequency});
         continue;
       }
 
