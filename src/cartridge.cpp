@@ -168,6 +168,11 @@ static Game::Input inputGameBoy;
 
 Cartridge cartridge;
 
+//copies a file into memory: as much of it as there is, and no more than fits
+static void fill(uint8_t* data, size_t size, const std::vector<uint8_t>& file) {
+  std::copy_n(file.begin(), std::min(size, file.size()), data);
+}
+
 //the name of the firmware a coprocessor needs, as the game lists it
 static std::string firmware() {
   for (const Game::Memory& memory : game.memoryList) {
@@ -251,9 +256,7 @@ void Cartridge::loadMemory(Memory& mem, const Board::Memory& node, bool save) {
     else {
       std::vector<uint8_t> memfile;
       if (openFileCallback(udata_v, memory_name, memfile)) {
-        for (unsigned i = 0; i < std::min(unsigned(memfile.size()), mem.size()); ++i) {
-          mem.data()[i] = memfile[i];
-        }
+        fill(mem.data(), mem.size(), memfile);
       }
     }
   }
@@ -526,9 +529,7 @@ bool Cartridge::load() {
             Game::Memory file;
             if(game.memory(file, m)) {
               if (openFileCallback(udata_v, file.name(), firmfile)) {
-                for (unsigned i = 0; i < (128 * 1024); ++i) {
-                  armdsp.programROM[i] = firmfile[i];
-                }
+                fill(armdsp.programROM, sizeof(armdsp.programROM), firmfile);
               }
             }
           }
@@ -536,9 +537,7 @@ bool Cartridge::load() {
             Game::Memory file;
             if(game.memory(file, m)) {
               if (openFileCallback(udata_v, file.name(), firmfile)) {
-                for (unsigned i = 0; i < (32 * 1024); ++i) {
-                  armdsp.dataROM[i] = firmfile[i];
-                }
+                fill(armdsp.dataROM, sizeof(armdsp.dataROM), firmfile);
               }
             }
           }
@@ -549,9 +548,7 @@ bool Cartridge::load() {
           if(game.memory(file, m)) {
             std::vector<uint8_t> sramfile;
             if (openFileCallback(udata_v, "save.ram", sramfile)) {
-              for (unsigned i = 0; i < (16 * 1024); ++i) {
-                armdsp.programRAM[i] = sramfile[i];
-              }
+              fill(armdsp.programRAM, sizeof(armdsp.programRAM), sramfile);
             }
             if (file.nonVolatile && m.architecture == "ARM6") {
               saves.push_back({"save.ram", armdsp.programRAM, 16 * 1024});
@@ -641,7 +638,7 @@ bool Cartridge::load() {
       bool failed = false;
 
       std::vector<uint8_t> prgfile;
-      if (openFileCallback(udata_v, ident + ".program.rom", prgfile)) {
+      if (openFileCallback(udata_v, ident + ".program.rom", prgfile) && prgfile.size() >= 2048 * 3) {
         for (unsigned i = 0; i < 2048; ++i) {
           necdsp.programROM[i] = prgfile[i * 3] |
             (prgfile[(i * 3) + 1] << 8) |
@@ -653,7 +650,7 @@ bool Cartridge::load() {
       }
 
       std::vector<uint8_t> datafile;
-      if (openFileCallback(udata_v, ident + ".data.rom", datafile)) {
+      if (openFileCallback(udata_v, ident + ".data.rom", datafile) && datafile.size() >= 1024 * 2) {
         for (unsigned i = 0; i < 1024; ++i) {
           necdsp.dataROM[i] = datafile[i * 2] | (datafile[(i * 2) + 1] << 8);
         }
@@ -705,7 +702,7 @@ bool Cartridge::load() {
       bool failed = false;
 
       std::vector<uint8_t> prgfile;
-      if (openFileCallback(udata_v, ident + ".program.rom", prgfile)) {
+      if (openFileCallback(udata_v, ident + ".program.rom", prgfile) && prgfile.size() >= 16384 * 3) {
         for (unsigned i = 0; i < 16384; ++i) {
           necdsp.programROM[i] = prgfile[i * 3] |
             (prgfile[(i * 3) + 1] << 8) |
@@ -717,7 +714,7 @@ bool Cartridge::load() {
       }
 
       std::vector<uint8_t> datafile;
-      if (openFileCallback(udata_v, ident + ".data.rom", datafile)) {
+      if (openFileCallback(udata_v, ident + ".data.rom", datafile) && datafile.size() >= 2048 * 2) {
         for (unsigned i = 0; i < 2048; ++i) {
           necdsp.dataROM[i] = datafile[i * 2] | (datafile[(i * 2) + 1] << 8);
         }
@@ -824,9 +821,7 @@ bool Cartridge::load() {
             sufamiturboA.ram.allocate(memory.size);
             std::vector<uint8_t> sramfile;
             if (openFileCallback(udata_v, "sufamiA.ram", sramfile)) {
-              for (unsigned n = 0; n < memory.size; ++n) {
-                sufamiturboA.ram.data()[n] = sramfile[n];
-              }
+              fill(sufamiturboA.ram.data(), sufamiturboA.ram.size(), sramfile);
             }
           }
         }
@@ -846,9 +841,7 @@ bool Cartridge::load() {
             sufamiturboB.ram.allocate(memory.size);
             std::vector<uint8_t> sramfile;
             if (openFileCallback(udata_v, "sufamiB.ram", sramfile)) {
-              for (unsigned n = 0; n < memory.size; ++n) {
-                sufamiturboB.ram.data()[n] = sramfile[n];
-              }
+              fill(sufamiturboB.ram.data(), sufamiturboB.ram.size(), sramfile);
             }
           }
         }
@@ -876,10 +869,8 @@ bool Cartridge::load() {
 
       if(!rtc.memory.empty() && game.memory(file, rtc.memory[0])) {
         std::vector<uint8_t> rtcfile;
-        if (openFileCallback(udata_v, "time.rtc", rtcfile)) {
-          uint8_t data[16] = {0};
-          for (unsigned i = 0; i < 16; ++i) data[i] = rtcfile[i];
-          epsonrtc.load(data);
+        if (openFileCallback(udata_v, "time.rtc", rtcfile) && rtcfile.size() >= 16) {
+          epsonrtc.load(rtcfile.data());
         }
       }
     }
@@ -894,10 +885,8 @@ bool Cartridge::load() {
 
       if(!rtc.memory.empty() && game.memory(file, rtc.memory[0])) {
         std::vector<uint8_t> rtcfile;
-        if (openFileCallback(udata_v, "time.rtc", rtcfile)) {
-          uint8_t data[16] = {0};
-          for (unsigned i = 0; i < 16; ++i) data[i] = rtcfile[i];
-          sharprtc.load(data);
+        if (openFileCallback(udata_v, "time.rtc", rtcfile) && rtcfile.size() >= 16) {
+          sharprtc.load(rtcfile.data());
         }
       }
     }
