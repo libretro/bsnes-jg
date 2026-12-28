@@ -349,9 +349,8 @@ namespace Bsnes {
   /**
    * Load BS-X Satellaview content into the emulated system
    * @param data Buffer containing BS-X memory cartridge data
-   * @param loc Location of the data (filesystem path)
    */
-  void setRomBSMemory(std::vector<uint8_t>& data, std::string& loc);
+  void setRomBSMemory(std::vector<uint8_t>& data);
 
   /**
    * Load Game Boy content into the emulated system
@@ -363,21 +362,18 @@ namespace Bsnes {
   /**
    * Load Sufami Turbo (Slot A) content into the emulated system
    * @param data Buffer containing Sufami Turbo (Slot A) cartridge data
-   * @param loc Location of the data (filesystem path)
    */
-  void setRomSufamiTurboA(std::vector<uint8_t>& data, std::string& loc);
+  void setRomSufamiTurboA(std::vector<uint8_t>& data);
 
   /**
    * Load Sufami Turbo (Slot B) content into the emulated system
    * @param data Buffer containing Sufami Turbo (Slot B) cartridge data
-   * @param loc Location of the data (filesystem path)
    */
-  void setRomSufamiTurboB(std::vector<uint8_t>& data, std::string& loc);
+  void setRomSufamiTurboB(std::vector<uint8_t>& data);
 
   /**
    * Load Super Famicom/SNES content into the emulated system
    * @param data Buffer containing Super Famicom/SNES cartridge data
-   * @param loc Location of the data (filesystem path)
    */
-  void setRomSuperFamicom(std::vector<uint8_t>& data, std::string& loc);
+  void setRomSuperFamicom(std::vector<uint8_t>& data);
 }

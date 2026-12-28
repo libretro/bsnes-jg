@@ -1010,7 +1010,7 @@ void Cartridge::setRegion(std::string region) {
     forceRegion = region;
 }
 
-void Cartridge::setRomBSMemory(std::vector<uint8_t>& data, std::string&) {
+void Cartridge::setRomBSMemory(std::vector<uint8_t>& data) {
   slotBSMemory = {};
   slotBSMemory.prgrom = data;
 
@@ -1019,7 +1019,7 @@ void Cartridge::setRomBSMemory(std::vector<uint8_t>& data, std::string&) {
   }
 }
 
-void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string&) {
+void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data) {
   slotSufamiTurboA = {};
   slotSufamiTurboA.prgrom = data;
 
@@ -1030,7 +1030,7 @@ void Cartridge::setRomSufamiTurboA(std::vector<uint8_t>& data, std::string&) {
   has.SufamiTurboSlotA = true;
 }
 
-void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data, std::string&) {
+void Cartridge::setRomSufamiTurboB(std::vector<uint8_t>& data) {
   slotSufamiTurboB = {};
   slotSufamiTurboB.prgrom = data;
 
@@ -1047,7 +1047,7 @@ void Cartridge::setRomGameBoy(const uint8_t* data, size_t size) {
   Game::knownInput(sha256_digest(data, size), inputGameBoy);
 }
 
-void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data, std::string&) {
+void Cartridge::setRomSuperFamicom(std::vector<uint8_t>& data) {
   Heuristics::SuperFamicom heuristics = Heuristics::SuperFamicom(data);
   game = {};
 
