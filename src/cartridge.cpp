@@ -259,7 +259,6 @@ void Cartridge::loadMemory(Memory& mem, const Board::Memory& node, bool save) {
   }
 }
 
-//slot(type=BSMemory)
 void Cartridge::loadBSMemory(const Board::Slot& slot) {
   has.BSMemorySlot = true;
 
@@ -371,12 +370,10 @@ bool Cartridge::load() {
   if(region() == "Auto") information.region = game.region;
 
   for (const Board::Memory& m : board.memory) {
-    //memory(type=ROM,content=Program)
     if (m.type == "ROM" && (m.content == "Program" || m.content == "Expansion")) {
       loadMemory(rom, m);
       loadMaps(m.maps, rom);
     }
-    //ram(type=RAM,content=Save)
     else if (m.type == "RAM" && m.content == "Save") {
       has.SRAM = true;
       loadMemory(ram, m, true);
@@ -388,7 +385,6 @@ bool Cartridge::load() {
     const std::string& arch = p.architecture;
     const std::string& id = p.identifier;
 
-    //processor(identifier=ICD)
     if (id == "ICD") {
       has.GameBoySlot = true;
       has.ICD = true;
@@ -402,7 +398,6 @@ bool Cartridge::load() {
       //Game Boy core loads data through ICD interface
       loadMaps(p.maps, memfn(&ICD::readIO, &icd), memfn(&ICD::writeIO, &icd));
     }
-    //processor(identifier=MCC)
     else if (id == "MCC") {
       has.MCC = true;
 
@@ -419,7 +414,7 @@ bool Cartridge::load() {
       }
     }
 
-    //processor(architecture=W65C816S)
+    //SA-1
     if (arch == "W65C816S") {
       has.SA1 = true;
 
@@ -444,7 +439,7 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(architecture=uPD78214)
+    //Campus Challenge '92, PowerFest '94
     else if (arch == "uPD78214") {
       has.Event = true;
       event.board = Event::Board::Unknown;
@@ -484,7 +479,7 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(architecture=GSU)
+    //SuperFX
     else if (arch == "GSU") {
       has.SuperFX = true;
 
@@ -508,7 +503,7 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(architecture=ARM6)
+    //ST018
     else if (arch == "ARM6") {
       has.ARMDSP = true;
 
@@ -565,7 +560,7 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(architecture=HG51BS169)
+    //Cx4
     else if (arch == "HG51BS169") {
       for(unsigned& word : hitachidsp.dataROM) word = 0x000000;
       for(uint8_t& word : hitachidsp.dataRAM) word = 0x00;
@@ -632,7 +627,7 @@ bool Cartridge::load() {
         loadMaps(p.maps, memfn(&HitachiDSP::readIO, &hitachidsp), memfn(&HitachiDSP::writeIO, &hitachidsp));
       }
     }
-    //processor(architecture=uPD7725)
+    //DSP-1, DSP-2, DSP-4
     else if (arch == "uPD7725") {
       for(unsigned& word : necdsp.programROM) word = 0x000000;
       for(uint16_t& word : necdsp.dataROM) word = 0x0000;
@@ -696,7 +691,7 @@ bool Cartridge::load() {
         loadMaps(p.maps, memfn(&NECDSP::read, &necdsp), memfn(&NECDSP::write, &necdsp));
       }
     }
-   //processor(architecture=uPD96050)
+    //ST010, ST011
     else if (arch == "uPD96050") {
       for(unsigned& word : necdsp.programROM) word = 0x000000;
       for(uint16_t& word : necdsp.dataROM) word = 0x0000;
@@ -757,7 +752,6 @@ bool Cartridge::load() {
       }
     }
 
-    //processor(identifier=SPC7110)
     if (id == "SPC7110") {
       has.SPC7110 = true;
 
@@ -781,7 +775,6 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(identifier=SDD1)
     else if (id == "SDD1") {
       has.SDD1 = true;
 
@@ -794,7 +787,6 @@ bool Cartridge::load() {
         }
       }
     }
-    //processor(identifier=OBC1)
     else if (id == "OBC1") {
       has.OBC1 = true;
 
@@ -822,7 +814,6 @@ bool Cartridge::load() {
       loadBSMemory(slot);
     }
     else if (slot.type == "SufamiTurbo") {
-      //slot(type=SufamiTurbo)[0]
       if (i == 0 && romCallback(udata_rom, ID::SufamiTurboA)) {
         sufamiturboA.pathID = ID::SufamiTurboA;
         for (const Game::Memory& memory : slotSufamiTurboA.memoryList) {
@@ -845,7 +836,6 @@ bool Cartridge::load() {
         loadMaps(slot.rom, sufamiturboA.rom);
         loadMaps(slot.ram, sufamiturboA.ram);
       }
-      //slot(type=SufamiTurbo)[1]
       else if (i == 1 && romCallback(udata_rom, ID::SufamiTurboB)) {
         sufamiturboB.pathID = ID::SufamiTurboB;
         for (const Game::Memory& memory : slotSufamiTurboB.memoryList) {
@@ -878,7 +868,6 @@ bool Cartridge::load() {
   has.DIP = board.dip;
 
   for (const Board::RTC& rtc : board.rtc) {
-    //rtc(manufacturer=Epson)
     if (rtc.manufacturer == "Epson") {
       has.EpsonRTC = true;
 
@@ -897,7 +886,6 @@ bool Cartridge::load() {
         }
       }
     }
-    //rtc(manufacturer=Sharp)
     else if (rtc.manufacturer == "Sharp") {
       has.SharpRTC = true;
 
@@ -1003,12 +991,10 @@ void Cartridge::save() {
     }
 
     uint8_t data[16] = {0};
-    //rtc(manufacturer=Epson)
     if (rtc.manufacturer == "Epson") {
       epsonrtc.save(data);
       writeCallback(udata_wr, "time.rtc", data, 16);
     }
-    //rtc(manufacturer=Sharp)
     else if (rtc.manufacturer == "Sharp") {
       sharprtc.save(data);
       writeCallback(udata_wr, "time.rtc", data, 16);
