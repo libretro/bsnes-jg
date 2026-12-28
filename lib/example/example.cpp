@@ -191,7 +191,7 @@ static void fileWrite(void*, std::string name, const uint8_t *data,
 static bool loadRom(void*, unsigned id) {
     if (id == Bsnes::GameType::SuperFamicom) {
         if (game.size() < 0x8000) return false;
-        Bsnes::setRomSuperFamicom(game, gamepath);
+        Bsnes::setRomSuperFamicom(game);
         return true;
     }
     return false;
