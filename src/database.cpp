@@ -1221,8 +1221,6 @@ bool Board::find(const std::string& name, Board& board) {
 //for, and its memory and oscillators. A game not listed here is described
 //from its header instead.
 
-namespace {
-
 //sizes are in bits, as on the boards
 enum : uint8_t {
   End,
@@ -1285,7 +1283,7 @@ enum : uint8_t {
 
 //in the order of the names above: each is a memory, or an oscillator with
 //nothing but a frequency
-const struct {
+static const struct {
   const char* type;
   unsigned size;
   const char* content;
@@ -1361,7 +1359,7 @@ struct Entry {
   uint8_t parts[9];
 };
 
-const Entry superFamicomGames[] = {
+static const Entry superFamicomGames[] = {
   //Prototypes (JPN)
 
   //From TV Animation - Slam Dunk - Shuueisha Limited (JPN, 1.0)
@@ -4936,7 +4934,7 @@ const Entry superFamicomGames[] = {
    "SHVC-1J0N-20", "NTSC", {Rom4Mbit}},
 };
 
-const Entry bsMemoryGames[] = {
+static const Entry bsMemoryGames[] = {
   //BS Memory (JPN)
 
   //Same Game - Chara Cassette (BSMC-ZS5J-JPN, BSMC-ZS5J-0)
@@ -4950,7 +4948,7 @@ const Entry bsMemoryGames[] = {
    "BSMC-BR-01", "NTSC", {Rom4Mbit}},
 };
 
-const Entry sufamiTurboGames[] = {
+static const Entry sufamiTurboGames[] = {
   //Sufami Turbo (JPN)
 
   //Bishoujo Senshi Sailor Moon Sailor Stars - Fuwafuwa Panic 2 (SFT-0112-JPN, SAILOR MOON)
@@ -4995,7 +4993,7 @@ const Entry sufamiTurboGames[] = {
 };
 
 //the title of a game listed here replaces the one in its header
-const struct {
+static const struct {
   const char* sha256;
   const char* title;
 } titles[] = {
@@ -5027,7 +5025,7 @@ enum : uint8_t {
   Justifier = ID::Device::Justifier,
 };
 
-const struct {
+static const struct {
   const char* sha256;
   uint8_t device[2];
   uint8_t players;
@@ -5440,8 +5438,6 @@ const struct {
   {"12fba2aff04c8e39968e828629ebd16caa314bca397a9418d35fdaffe8188e20", {None, SuperScope}, 0, 0, 0},  //Yoshi's Safari (USA)
   {"c87836c8781bfe1d61540028cc0302a0677a6e0fe460b708ea6bc7d4c6e5e168", {None, SuperScope}, 0, 0, 0},  //Yoshi no Road Hunting (Japan)
 };
-
-}
 
 static bool find(const Entry* entry, const Entry* end, const std::string& sha256, Game& game) {
   for (; entry != end; ++entry) {
