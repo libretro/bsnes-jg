@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-#include "emulator.hpp"
+#include "database.hpp"
 #include "memory.hpp"
 #include "serializer.hpp"
 

@@ -110,7 +110,6 @@ CXXSRCS := src/audio.cpp \
 	src/cpu.cpp \
 	src/database.cpp \
 	src/dsp.cpp \
-	src/emulator.cpp \
 	src/expansion/expansion.cpp \
 	src/expansion/satellaview.cpp \
 	src/logger.cpp \

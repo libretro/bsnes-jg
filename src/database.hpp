@@ -2,7 +2,7 @@
  * bsnes-jg - Super Nintendo emulator
  *
  * Copyright (C) 2004-2020 byuu
- * Copyright (C) 2020-2022 Rupert Carmichael
+ * Copyright (C) 2020-2026 Rupert Carmichael
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -27,9 +27,6 @@
 #include "memory.hpp"
 
 namespace SuperFamicom {
-
-//incremented only when serialization format changes
-static const std::string SerializerVersion = "115";
 
 //what a cartridge is, from the database or from its header
 struct Game {
@@ -130,4 +127,58 @@ struct Board {
   static bool find(const std::string&, Board&);
 };
 
+}
+
+//describes a game the database does not list, from the header in its ROM
+namespace Heuristics {
+
+struct BSMemory {
+  BSMemory(std::vector<uint8_t>&);
+  explicit operator bool() const;
+  void game(::SuperFamicom::Game&) const;
+
+private:
+  std::vector<uint8_t>& data;
+};
+
+struct SufamiTurbo {
+  SufamiTurbo(std::vector<uint8_t>&);
+  explicit operator bool() const;
+  void game(::SuperFamicom::Game&) const;
+
+private:
+  std::vector<uint8_t>& data;
+};
+
+struct SuperFamicom {
+  SuperFamicom(std::vector<uint8_t>&);
+  explicit operator bool() const;
+
+  void game(::SuperFamicom::Game&) const;
+  std::string region() const;
+  std::string revision() const;
+  std::string board() const;
+  std::string title() const;
+  std::string serial() const;
+  unsigned romSize() const;
+  unsigned programRomSize() const;
+  unsigned dataRomSize() const;
+  unsigned expansionRomSize() const;
+  unsigned firmwareRomSize() const;
+  unsigned ramSize() const;
+  unsigned expansionRamSize() const;
+  bool nonVolatile() const;
+
+private:
+  unsigned size() const;
+  unsigned scoreHeader(unsigned);
+  std::string firmwareARM() const;
+  std::string firmwareEXNEC() const;
+  std::string firmwareGB() const;
+  std::string firmwareHITACHI() const;
+  std::string firmwareNEC() const;
+
+  std::vector<uint8_t>& data;
+  unsigned headerAddress = 0;
+};
 }

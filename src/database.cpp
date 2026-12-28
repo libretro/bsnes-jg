@@ -23,15 +23,47 @@
 //controllers some of those games are played with. Then, for a game which is
 //not recognised, what can be made out from its header.
 
+#include <algorithm>
 #include <iterator>
 #include <sstream>
 
-#include "emulator.hpp"
-#include "heuristics.hpp"
+#include "database.hpp"
 #include "logger.hpp"
 #include "settings.hpp"
 
 namespace SuperFamicom {
+
+bool Game::memory(Game::Memory& mem, const Game::Memory& node) {
+  for (Game::Memory& m : memoryList) {
+    if((!node.type.empty() && node.type != m.type)
+        || (node.size && node.size != m.size)
+        || (!node.content.empty() && node.content != m.content)
+        || (!node.manufacturer.empty() && node.manufacturer != m.manufacturer)
+        || (!node.architecture.empty() && node.architecture != m.architecture)
+        || (!node.identifier.empty() && node.identifier != m.identifier))
+      continue;
+    mem = m;
+    return true;
+  }
+  return false;
+}
+
+Game::Memory::operator bool() const {
+  return (bool)!type.empty();
+}
+
+std::string Game::Memory::name() const {
+  std::string ret;
+  if(!architecture.empty()) {
+    ret = architecture + "." + content + "." + type;
+  }
+  else {
+    ret = content + "." + type;
+  }
+
+  std::transform(ret.begin(), ret.end(), ret.begin(), ::tolower);
+  return ret;
+}
 
 //The boards: what each carries, and where the CPU sees it.
 //
