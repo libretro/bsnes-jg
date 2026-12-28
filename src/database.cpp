@@ -1280,6 +1280,7 @@ enum : uint8_t {
   Osc20000000,
   Osc20971520,
   Osc21440000,
+  Parts,
 };
 
 //in the order of the names above: a memory, or with no type an oscillator,
@@ -1349,6 +1350,8 @@ const struct {
   {"", 20971520, "", "", "", "", false},  //Osc20971520
   {"", 21440000, "", "", "", "", false},  //Osc21440000
 };
+
+static_assert(sizeof(parts) / sizeof(parts[0]) == Parts, "a part has a name and a line in parts[]");
 
 struct Entry {
   const char* sha256;
