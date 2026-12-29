@@ -9,6 +9,12 @@ Building
 
 Usage:
   ./bsnes-example game.sfc
+  ./bsnes-example sgb.sfc game.gb
+  ./bsnes-example bsx.sfc game.bs
+  ./bsnes-example sufamiturbo.sfc game.st [game2.st]
+
+Game Boy, BS-X, and Sufami Turbo games follow the base cartridge they are
+inserted into. Game Boy games must be named .gb or .gbc.
 
 Controls
 --------

@@ -53,9 +53,9 @@ static SRC_STATE *srcstate = nullptr;
 static SRC_DATA srcdata;
 
 // Game related
-static std::vector<uint8_t> game;
-static std::string gamepath = "";
-static std::string gamename = "";
+static std::vector<uint8_t> game; // Cartridge inserted into the console
+static std::vector<uint8_t> slot[2]; // Games inserted into that cartridge
+static std::string gamename[2]; // Names of those games, for their save files
 
 // Keep track of whether the emulator should be running or not
 static int running = 1;
@@ -133,25 +133,41 @@ static void logCallback(void*, int level, std::string& text) {
         fprintf(stderr, "%s\n", text.c_str());
 }
 
-static bool fileOpenV(void*, std::string name, std::vector<uint8_t>& v) {
-    std::string path;
-
-    if (name == "save.ram")
-        path = std::string("./") + gamename + ".srm";
-    else if (name == "time.rtc")
-        path = std::string("./") + gamename + ".rtc";
-    else
-        return false;
-
+static bool readFile(const std::string& path, std::vector<uint8_t>& v) {
     std::ifstream filestream(path, std::ios::in | std::ios::binary);
-    if (!filestream.is_open()) {
-        fprintf(stderr, "Failed to load file: %s\n", path.c_str());
+    if (!filestream.is_open())
         return false;
-    }
 
     v = std::vector<uint8_t>((std::istreambuf_iterator<char>(filestream)),
         std::istreambuf_iterator<char>());
-    filestream.close();
+    return true;
+}
+
+// File name with the directory and extension removed
+static std::string baseName(std::string path) {
+    path = path.substr(path.find_last_of('/') + 1);
+    return path.substr(0, path.find_last_of('.'));
+}
+
+// Translate the emulator's name for a save file to a path
+static std::string savePath(const std::string& name) {
+    if (name == "save.ram" || name == "sufamiA.ram")
+        return "./" + gamename[0] + ".srm";
+    if (name == "sufamiB.ram") return "./" + gamename[1] + ".srm";
+    if (name == "download.ram") return "./" + gamename[0] + ".psr";
+    if (name == "time.rtc") return "./" + gamename[0] + ".rtc";
+    return "";
+}
+
+static bool fileOpenV(void*, std::string name, std::vector<uint8_t>& v) {
+    std::string path = savePath(name);
+    if (path.empty())
+        return false;
+
+    if (!readFile(path, v)) {
+        fprintf(stderr, "Failed to load file: %s\n", path.c_str());
+        return false;
+    }
 
     fprintf(stderr, "Loaded %s (%ld bytes)\n", path.c_str(), v.size());
 
@@ -165,13 +181,7 @@ static bool fileOpenMsu(void*, std::string, std::istream**) {
 static void fileWrite(void*, std::string name, const uint8_t *data,
     unsigned size) {
 
-    std::string path;
-
-    if (name == "save.ram")
-        path = std::string("./") + gamename + ".srm";
-    else if (name == "time.rtc")
-        path = std::string("./") + gamename + ".rtc";
-
+    std::string path = savePath(name);
     if (path.empty()) {
         fprintf(stderr, "No file routines for: %s\n", name.c_str());
         return;
@@ -188,13 +198,19 @@ static void fileWrite(void*, std::string name, const uint8_t *data,
     }
 }
 
+// The emulator asks for each cartridge it has a place for
 static bool loadRom(void*, unsigned id) {
-    if (id == Bsnes::GameType::SuperFamicom) {
-        if (game.size() < 0x8000) return false;
+    if (id == Bsnes::GameType::SuperFamicom && game.size() >= 0x8000)
         Bsnes::setRomSuperFamicom(game);
-        return true;
-    }
-    return false;
+    else if (id == Bsnes::GameType::BSX && slot[0].size() >= 0x8000)
+        Bsnes::setRomBSMemory(slot[0]);
+    else if (id == Bsnes::GameType::SufamiTurboA && slot[0].size() >= 0x20000)
+        Bsnes::setRomSufamiTurboA(slot[0]);
+    else if (id == Bsnes::GameType::SufamiTurboB && slot[1].size() >= 0x20000)
+        Bsnes::setRomSufamiTurboB(slot[1]);
+    else
+        return false;
+    return true;
 }
 
 static void videoFrame(const void*, unsigned w, unsigned h, unsigned p) {
@@ -246,24 +262,25 @@ static int pollGamepad(const void*, unsigned port, unsigned) {
 
 int main (int argc, char *argv[]) {
     if (argc < 2) {
-        fprintf(stderr, "Usage: ./%s [FILE]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [BASECART] GAME [GAME2]\n", argv[0]);
         exit(1);
     }
 
-    // Load the uncompressed game data into memory
-    std::ifstream filestream(argv[1], std::ios::in | std::ios::binary);
-    if (!filestream.is_open()) {
+    /* Load the uncompressed game data into memory. The first file is the
+       cartridge inserted into the console: a Super Famicom game, or a base
+       cartridge followed by the game(s) inserted into it.
+    */
+    bool loaded = readFile(argv[1], game);
+    if (argc > 2) loaded = loaded && readFile(argv[2], slot[0]);
+    if (argc > 3) loaded = loaded && readFile(argv[3], slot[1]);
+    if (!loaded) {
         fprintf(stderr, "Failed to open requested file\n");
         return 1;
     }
 
-    game = std::vector<uint8_t>((std::istreambuf_iterator<char>(filestream)),
-        std::istreambuf_iterator<char>());
-    filestream.close();
-
-    gamepath = argv[1];
-    gamename = gamepath.substr(gamepath.find_last_of('/') + 1);
-    gamename = gamename.substr(0, gamename.find_last_of('.'));
+    // Saves are named for the games
+    gamename[0] = baseName(argv[argc > 2 ? 2 : 1]);
+    if (argc > 3) gamename[1] = baseName(argv[3]);
 
     // Allow joystick input when the window is not focused
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -331,6 +348,12 @@ int main (int argc, char *argv[]) {
 
     Bsnes::setAudioSpec({double(SAMPLERATE), 0, inbuf, nullptr, &audioFrame});
     Bsnes::setVideoSpec({(uint32_t*)vbuf, nullptr, &videoFrame});
+
+    // Only the Super Game Boy takes its game ahead of loading
+    std::string ext = argv[argc - 1];
+    ext = ext.substr(ext.find_last_of('.') + 1);
+    if (argc > 2 && (ext == "gb" || ext == "gbc"))
+        Bsnes::setRomGB(slot[0].data(), slot[0].size());
 
     if (!Bsnes::load())
       fprintf(stderr, "Failed to load ROM\n");
