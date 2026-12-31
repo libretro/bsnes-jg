@@ -3,11 +3,11 @@
 # this is the only file required to update when changing the version
 
 # https://semver.org/
-VERSION_MAJOR=2
-VERSION_MINOR=1
-VERSION_PATCH=3
+VERSION_MAJOR=3
+VERSION_MINOR=0
+VERSION_PATCH=0
 #endif
 
 #ifndef JG_VERSION
-#define JG_VERSION "2.1.3"
+#define JG_VERSION "3.0.0"
 #endif
